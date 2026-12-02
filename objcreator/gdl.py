@@ -365,6 +365,12 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     lods = fits if isinstance(fits, LodFits) else None
     allf = _all_fits(fits)
     ext = asset.extents
+    # bbox of what is actually drawn (fits; junk already dropped) -> hotspots/BLOCK match the object, and the
+    # origin may be bottom-centre, so the box runs lo..hi, not 0..A
+    _ms = [ft.mesh for ft in allf if len(ft.mesh.faces)] or [pt.mesh for pt in asset.parts]
+    bb_lo = np.min([m.bounds[0] for m in _ms], 0)
+    bb_hi = np.max([m.bounds[1] for m in _ms], 0)
+    ext = bb_hi - bb_lo
     used = sorted({ft.material for ft in allf if 0 <= ft.material < len(asset.materials)})
     if not used:
         used = [0]
@@ -396,9 +402,11 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     def mv(n, textured):                              # textured material only where the body has uv
         return f"_m{n:02d}" if textured or n not in textured_slots else f"_m{n:02d}c"
 
-    hot = [f"HOTSPOT {f(x)}, {f(y)}, {f(z)}" for x in (0, ext[0]) for y in (0, ext[1]) for z in (0, ext[2])]
+    hot = [f"HOTSPOT {f(x)}, {f(y)}, {f(z)}" for x in (bb_lo[0], bb_hi[0]) for y in (bb_lo[1], bb_hi[1])
+           for z in (bb_lo[2], bb_hi[2])]
+    blk = [f"ADD {f(bb_lo[0])}, {f(bb_lo[1])}, {f(bb_lo[2])}", "BLOCK A, B, ZZYZX", "DEL 1"]
     if lods is None:
-        s3 += ["IF iDetLevel3D = 2 THEN", "  MATERIAL _m00", "  BLOCK A, B, ZZYZX", "  END", "ENDIF"]
+        s3 += ["IF iDetLevel3D = 2 THEN", "  MATERIAL _m00"] + ["  " + b for b in blk] + ["  END", "ENDIF"]
         s3 += _body(allf, slot, tex_slot_for, mv, tex_wh)
         s3 += hot
     else:
@@ -414,7 +422,7 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
                "ENDIF",
                "IF _lod = 4 THEN",
                f"  MATERIAL {mv(0, False)}",
-               "  BLOCK A, B, ZZYZX",
+               *["  " + b for b in blk],
                "ELSE",
                "  IF _lod = 1 THEN GOSUB 100",
                "  IF _lod = 2 THEN GOSUB 200",
@@ -468,7 +476,7 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
                     s2.append(f"    POLY2_ {len(p)}, 1, " + st)
         s2 += ["    LINE_TYPE 1", "  ENDIF"]
     s2 += ["  PEN gs_cont_pen"] + [poly(p) for p in plan.outline] + ["ENDIF"]
-    s2 += ["IF bHotspotBBox THEN"] + [f"  HOTSPOT2 {f(x)}, {f(y)}" for x in (0, ext[0]) for y in (0, ext[1])] + ["ENDIF"]
+    s2 += ["IF bHotspotBBox THEN"] + [f"  HOTSPOT2 {f(x)}, {f(y)}" for x in (bb_lo[0], bb_hi[0]) for y in (bb_lo[1], bb_hi[1])] + ["ENDIF"]
 
     def title(name, desc):
         return f'<Title Name="{name}"><Description>{_cd(chr(34) + desc + chr(34))}</Description></Title>'

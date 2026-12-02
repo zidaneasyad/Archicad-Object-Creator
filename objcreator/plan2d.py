@@ -232,7 +232,10 @@ def _finish(lines, outline_rings, res, simp, min_len, zb, lo, cap, W, H):
 
 
 def bake_plan(asset: Asset, s: Settings, progress=None, cancel=None) -> Plan2D:
-    parts = [p.mesh for p in asset.parts if len(p.mesh.faces)]
+    # same junk rule as the optimiser: tiny (< min_part_mm) or zero-area parts never reach the plan
+    parts = [p.mesh for p in asset.parts if len(p.mesh.faces) and float(p.mesh.area) > 1e-8
+             and float(max(p.mesh.extents)) * 1000.0 >= s.min_part_mm] \
+        or [p.mesh for p in asset.parts if len(p.mesh.faces)]
     if not parts:
         return Plan2D(outline=[], inner=[])
     full = getattr(s, "plan_quality", "full") == "full"

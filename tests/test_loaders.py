@@ -35,11 +35,14 @@ def loaded():
 
 
 def test_assets_load_and_report(loaded):
-    lines = ["# objcreator.loaders on test_assets (metres, Z-up, min corner at origin)", ""]
+    lines = ["# objcreator.loaders on test_assets (metres, Z-up, bottom-centre origin)", ""]
     for k, (a, dt) in loaded.items():
         lo = np.min([p.mesh.bounds[0] for p in a.parts], 0)
         hi = np.max([p.mesh.bounds[1] for p in a.parts], 0)
-        assert len(a.parts) > 0 and np.allclose(lo, 0, atol=1e-9)
+        assert len(a.parts) > 0 and abs(lo[2]) < 1e-9          # base on z = 0 (no vertical centring)
+        real = [p for p in a.parts if max(p.mesh.extents) * 1000 >= 4.0 and p.mesh.area > 1e-8] or a.parts
+        rlo = np.min([p.mesh.bounds[0] for p in real], 0); rhi = np.max([p.mesh.bounds[1] for p in real], 0)
+        assert np.allclose((rlo[:2] + rhi[:2]) / 2, 0, atol=1e-6)  # footprint centred on X/Y
         lines += [f"## {k}: {Path(a.source).name}",
                   f"parts={len(a.parts)} faces={sum(len(p.mesh.faces) for p in a.parts)} "
                   f"parts_with_uv={sum(p.uv is not None for p in a.parts)} materials={len(a.materials)} "

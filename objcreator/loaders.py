@@ -1,4 +1,4 @@
-"""Load any supported 3D file into an Asset (metres, Z-up, min corner at origin).
+"""Load any supported 3D file into an Asset (metres, Z-up, footprint centred on X/Y, base at z = 0 (bottom-centre origin)).
 
 Readers
   .3dm                       rhino3dm  (block walk with xforms, MaterialFromParent, mirrored instances flip winding,
@@ -61,7 +61,7 @@ class _Raw:
 
 # ======================================================================= public
 def load(path: str, s: Optional[Settings] = None) -> Asset:
-    """Read `path` and return an Asset normalised to metres, Z-up, min corner at the origin."""
+    """Read `path` and return an Asset normalised to metres, Z-up, footprint centred on X/Y, base at z = 0 (Settings.origin)."""
     s = s or Settings()
     p = Path(path)
     ext = p.suffix.lower()
@@ -226,7 +226,17 @@ def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
             pname = base if k == 0 else f"{base}_{k}"
             parts.append(Part(name=pname, mesh=sub, material=key_to_idx.get(key, 0), uv=_uv_of(sub)))
 
-    shift = -np.min([pt.mesh.bounds[0] for pt in parts], 0)
+    lo = np.min([pt.mesh.bounds[0] for pt in parts], 0)
+    hi = np.max([pt.mesh.bounds[1] for pt in parts], 0)
+    shift = -lo                                    # min_corner / bottom_back_left: min corner at 0,0,0
+    if s.origin == "bottom_center":                # default: footprint centred on X/Y, base stays on z = 0
+        # (no vertical centring: a chair's anchor stays at the floor). Centre on the parts that survive
+        # cleanup, so stray junk fragments (< min_part_mm) don't pull the anchor off the real object.
+        real = [pt for pt in parts if float(np.max(pt.mesh.extents)) * 1000.0 >= s.min_part_mm
+                and float(pt.mesh.area) > 1e-8] or parts          # also skip zero-area / degenerate meshes
+        clo = np.min([pt.mesh.bounds[0] for pt in real], 0)
+        chi = np.max([pt.mesh.bounds[1] for pt in real], 0)
+        shift[:2] = -(clo[:2] + chi[:2]) / 2.0
     for pt in parts:
         pt.mesh.apply_translation(shift)
     src_up = up if up in ("Y", "Z") else "Z"

@@ -3,7 +3,7 @@
 Standalone Windows app: pick any 3D file → settings + live preview → AC30 `.gsm` → embed in the open Archicad project.
 No Rhino/SketchUp/Blender. Only external dependency: Archicad 30 (its `LP_XMLConverter.exe`) and the Tapir add-on.
 
-Data types: `objcreator/model.py` (do not redefine). Metres, Z-up, min corner at origin.
+Data types: `objcreator/model.py` (do not redefine). Metres, Z-up, footprint centred on X/Y, base at z = 0 (bottom-centre origin).
 
 | Module | Owner step | Public API |
 |---|---|---|

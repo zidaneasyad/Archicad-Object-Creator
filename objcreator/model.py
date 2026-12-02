@@ -1,5 +1,5 @@
 """Shared data contract for Object Creator. Every module imports from here; nobody redefines these.
-Units: metres internally, Z-up, object min corner at (0,0,0) after loading."""
+Units: metres internally, Z-up, object footprint centred on X/Y, base at z = 0 after loading (Settings.origin)."""
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional, Literal
@@ -55,7 +55,7 @@ class Settings:
     unit: Literal["auto", "mm", "cm", "m", "in", "ft"] = "auto"
     up_axis: Literal["auto", "Y", "Z"] = "auto"
     rotate_z_deg: int = 0                      # 0/90/180/270
-    origin: Literal["bottom_center", "min_corner", "bottom_back_left"] = "min_corner"
+    origin: Literal["bottom_center", "min_corner", "bottom_back_left"] = "bottom_center"   # X/Y centred, base on z=0
     # simplification
     mode: Literal["hybrid", "faithful"] = "hybrid"
     tolerance_mm: float = 8.0                  # hybrid: max 90th-pct surface error per part
