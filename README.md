@@ -2,6 +2,9 @@
 
 **Step-by-step guides for architects: [macOS guide](docs/GUIDE_MAC.md) | [Windows guide](docs/GUIDE_WINDOWS.md)**
 
+*Developed by Zidane Asyad as part of R&D on AI in architecture workflows at
+[ENZYME APD](https://github.com/ENZYME-APD), Graphisoft/Archicad partner and maker of the Tapir add-on.*
+
 Archicad Object Creator turns almost any 3D file (OBJ, FBX, glTF/GLB, 3DM, IFC, ...) into a native Archicad 30
 library object (`.gsm`) and adds it to the library of your open project. It fits the mesh to Archicad's 2 MB
 library-part budget with three levels of detail, bakes a faithful 2D plan symbol (hidden-line) from the original
@@ -139,6 +142,11 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q
 ```
 Tests that need local sample files (`test_assets/`, not in the repo) or Archicad skip automatically; the procedural
 pipeline test always runs. Live Archicad tests: set `OC_LIVE_AC=1`. See `CONTRACT.md` for module APIs.
+
+## Author
+
+**Zidane Asyad**, R&D, AI in architecture workflows, [ENZYME APD](https://github.com/ENZYME-APD)
+(Graphisoft/Archicad partner). Master's student in Architecture, Universitas Pendidikan Indonesia (UPI).
 
 ## License
 
