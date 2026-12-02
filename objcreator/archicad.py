@@ -158,9 +158,12 @@ class ArchicadLink:
             files = [{"path": str(tdp / gsm_name)}]
             for t in result.textures:
                 src = Path(t.path)
-                if src.is_file():
-                    shutil.copy2(src, tdp / t.name)
-                    files.append({"path": str(tdp / t.name)})
+                # t.name may arrive as a full path (build writes the processed texture next to the gsm);
+                # only the file name is the library name -> always copy INTO the temp dir.
+                dst = tdp / Path(t.name or src.name).name
+                if src.is_file() and dst.name not in {Path(f["path"]).name for f in files}:
+                    shutil.copy2(src, dst)
+                    files.append({"path": str(dst)})
             try:
                 self.call("CopyFilesIntoEmbeddedLibrary",
                           {"files": files, "targetFolder": TARGET_FOLDER, "overwriteIfExists": False})

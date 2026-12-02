@@ -101,6 +101,13 @@ TEX_MAX_SIDE = 2048
 TEX_EXT = {"JPEG": ".jpg", "PNG": ".png", "BMP": ".bmp", "TIFF": ".tif", "GIF": ".gif"}   # Archicad-readable
 
 
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve() or (b.exists() and a.samefile(b))
+    except OSError:
+        return False
+
+
 def _prepare_textures(asset: Asset, s: Settings, out_dir: str, warn) -> None:
     """Before library_xml: each distinct texture image -> longest side <= TEX_MAX_SIDE (LANCZOS, JPEG q90), renamed
     '<title>_tex<NN>.<ext>' with the extension of the REAL image format (Rhino embeds JPEG data under '.png' names;
@@ -138,12 +145,13 @@ def _prepare_textures(asset: Asset, s: Settings, out_dir: str, warn) -> None:
                             im2.convert("RGB").save(dst, format="JPEG", quality=90)
                         else:
                             im2.save(dst, format="PNG" if ext == ".png" else fmt)
-                    else:
+                    elif not _same_file(src, dst):   # rebuild/send: texture already processed in place
                         shutil.copy(src, dst)
             except Exception as ex:                      # unreadable image: keep the original file under the new name
                 dst = stem.with_suffix(src.suffix.lower() or ".png")
                 warn(f"texture {src.name} not processed ({ex}); copied as is")
-                shutil.copy(src, dst)
+                if not _same_file(src, dst):
+                    shutil.copy(src, dst)
             done[key] = TextureRef(path=str(dst), name=dst.name)
         asset.materials[i] = dataclasses.replace(spec, texture=done[key])
 
