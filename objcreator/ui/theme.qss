@@ -1,0 +1,80 @@
+/* Object Creator theme template. @TOKENS@ are substituted by theme.py (dark default, light variant). */
+* { font-family: "Segoe UI Variable", "Inter", "Segoe UI", "SF Pro Text", "Helvetica Neue", sans-serif; font-size: 13px; color: @TEXT@; outline: 0; }
+QMainWindow, QWidget#root { background: @BG@; }
+QWidget { background: transparent; }
+QToolTip { background: @PANEL2@; color: @TEXT@; border: 1px solid @LINE@; padding: 6px 8px; border-radius: 6px; }
+
+QFrame#panel { background: @PANEL@; border: 1px solid @LINE@; border-radius: 8px; }
+QWidget#topbar { background: @BG@; }
+QFrame#statsbar { background: @PANEL@; border: 1px solid @LINE@; border-radius: 8px; }
+QFrame#card { background: @PANEL2@; border: 1px solid @LINE@; border-radius: 8px; }
+QFrame#card:hover { border-color: @LINE2@; }
+QFrame#dropzone { background: @PANEL@; border: 1px dashed @LINE2@; border-radius: 12px; }
+QFrame#dropzone[hover="true"] { border-color: @ACCENT@; background: @PANEL2@; }
+QFrame#sep { background: @LINE@; max-height: 1px; min-height: 1px; border: none; }
+QFrame#vsep { background: @LINE@; max-width: 1px; min-width: 1px; border: none; }
+
+QLabel#appTitle { font-size: 14px; font-weight: 600; letter-spacing: 1px; }
+QLabel#section { font-size: 11px; font-weight: 600; letter-spacing: 2px; color: @MUTED@; }
+QLabel#muted { color: @MUTED@; }
+QLabel#value { font-size: 13px; }
+QLabel#bigNum { font-size: 26px; font-weight: 600; }
+QLabel#bigNumMuted { font-size: 26px; font-weight: 300; color: @MUTED@; }
+QLabel#statCap { font-size: 11px; font-weight: 600; letter-spacing: 1.6px; color: @MUTED@; }
+QLabel#statUnit { font-size: 13px; color: @MUTED@; }
+QLabel#status { color: @MUTED@; }
+QLabel#dropTitle { font-size: 20px; font-weight: 500; }
+QLabel#dropIcon { font-size: 40px; color: @ACCENT@; }
+QLabel#badge { font-size: 10px; font-weight: 600; letter-spacing: 1px; padding: 2px 7px; border-radius: 8px; }
+QLabel#pill { background: rgba(22,24,28,190); border: 1px solid @LINE2@; border-radius: 11px; padding: 3px 11px; font-size: 11px; font-weight: 600; letter-spacing: 1.5px; color: #d6d9de; }
+QLabel#legend { background: rgba(22,24,28,190); border: 1px solid @LINE2@; border-radius: 8px; padding: 4px 8px; font-size: 11px; color: #d6d9de; }
+QLabel#banner { background: rgba(232,163,61,28); border: 1px solid @ACCENT@; border-radius: 8px; padding: 9px 14px; }
+QLabel#resultOk { color: @OK@; }
+QLabel#warnTxt { color: @ACCENT@; }
+
+QPushButton { background: @PANEL2@; border: 1px solid @LINE@; border-radius: 8px; padding: 8px 16px; font-weight: 500; }
+QPushButton:hover { border-color: @LINE2@; background: @PANEL3@; }
+QPushButton:pressed { background: @LINE@; }
+QPushButton:disabled { color: @FAINT@; border-color: @LINE@; background: @PANEL@; }
+QPushButton#primary { background: @ACCENT@; border: 1px solid @ACCENT@; color: #1a1305; font-weight: 600; }
+QPushButton#primary:hover { background: @ACCENT_HI@; border-color: @ACCENT_HI@; }
+QPushButton#primary:disabled { background: @PANEL2@; border-color: @LINE@; color: @FAINT@; }
+QPushButton#text { background: transparent; border: none; color: @MUTED@; padding: 4px 8px; }
+QPushButton#text:hover { color: @TEXT@; }
+QPushButton#text:disabled { color: @FAINT@; }
+QPushButton#segL { border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 7px 14px; }
+QPushButton#segR { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 7px 14px; }
+QPushButton#segL:checked, QPushButton#segR:checked { background: @ACCENT@; border-color: @ACCENT@; color: #1a1305; font-weight: 600; }
+QPushButton#toggle { padding: 6px 12px; }
+QPushButton#toggle:checked { border-color: @ACCENT@; color: @ACCENT@; }
+QPushButton#swatch { border-radius: 13px; border: 2px solid @LINE2@; padding: 0; min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px; }
+QPushButton#swatch:hover { border-color: @TEXT@; }
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { background: @BG@; border: 1px solid @LINE@; border-radius: 8px; padding: 6px 10px; selection-background-color: @ACCENT@; selection-color: #1a1305; }
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus { border-color: @ACCENT@; }
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; border: none; }
+QComboBox::drop-down { border: none; width: 22px; }
+QComboBox::down-arrow { image: none; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid @MUTED@; margin-right: 8px; }
+QComboBox QAbstractItemView { background: @PANEL2@; border: 1px solid @LINE2@; selection-background-color: @PANEL3@; selection-color: @TEXT@; padding: 4px; outline: 0; }
+
+QSlider::groove:horizontal { height: 4px; background: @LINE2@; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: @ACCENT@; border-radius: 2px; }
+QSlider::handle:horizontal { background: @ACCENT@; width: 14px; height: 14px; margin: -6px 0; border-radius: 7px; border: 2px solid @PANEL@; }
+QSlider::handle:horizontal:hover { background: @ACCENT_HI@; }
+
+QProgressBar { background: transparent; border: none; max-height: 3px; min-height: 3px; }
+QProgressBar::chunk { background: @ACCENT@; border-radius: 1px; }
+
+QTabWidget::pane { border: none; background: transparent; top: 0; }
+QTabBar { background: transparent; qproperty-drawBase: 0; }
+QTabBar::tab { background: transparent; color: @MUTED@; padding: 8px 14px; margin-right: 4px; border: none; border-bottom: 2px solid transparent; font-weight: 500; }
+QTabBar::tab:hover { color: @TEXT@; }
+QTabBar::tab:selected { color: @TEXT@; border-bottom: 2px solid @ACCENT@; }
+
+QScrollArea { border: none; background: transparent; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: @LINE2@; border-radius: 3px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: @FAINT@; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: none; height: 0; width: 0; }
+QSplitter::handle { background: transparent; }
+QSplitter::handle:horizontal { width: 8px; }

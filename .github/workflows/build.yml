@@ -1,0 +1,90 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+          - os: macos-14          # Apple silicon (arm64)
+            name: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+      # No test_assets/ in the repo: asset-dependent tests skip, the procedural-chair tests run.
+      # No Archicad on CI: LP_XMLConverter tests skip.
+      - name: Tests
+        run: python -m pytest tests -q --ignore=tests/test_archicad.py
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/build_win.ps1
+      - name: Build (macOS, ad-hoc codesign)
+        if: runner.os == 'macOS'
+        run: bash packaging/build_mac.sh
+      - name: Frozen self-test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\ObjectCreator\ObjectCreator.exe -ArgumentList "--selftest" -Wait -PassThru
+          if (Test-Path dist\ObjectCreator\selftest.log) { Get-Content dist\ObjectCreator\selftest.log }
+          exit $p.ExitCode
+      - name: Frozen self-test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          rc=0
+          dist/ObjectCreator.app/Contents/MacOS/ObjectCreator --selftest || rc=$?
+          cat dist/ObjectCreator.app/Contents/MacOS/selftest.log || true
+          exit $rc
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist\ObjectCreator -DestinationPath ObjectCreator-windows-x64.zip
+      - name: Zip (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/ObjectCreator.app ObjectCreator-macos-arm64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: ObjectCreator-windows
+          path: ObjectCreator-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: ObjectCreator-macos-arm64
+          path: ObjectCreator-macos-arm64.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.zip
+          generate_release_notes: true

@@ -1,0 +1,184 @@
+"""Archicad link via Tapir JSON API (HTTP POST, stdlib only). Units: metres."""
+from __future__ import annotations
+import json
+import os
+import re
+import shutil
+import tempfile
+import urllib.request
+from pathlib import Path
+from typing import Any, Optional
+
+from .model import BuildResult
+
+PORT_RANGE = range(19723, 19744)
+HOST = "127.0.0.1"
+TARGET_FOLDER = "ObjectCreator"
+NAMESPACE = "TapirCommand"
+
+
+class TapirError(RuntimeError):
+    pass
+
+
+_JUNK = re.compile(r"(?i)(?<![A-Za-z0-9])(?:final|copy|new|v\d+)(?![A-Za-z0-9])|\(\d+\)")
+
+
+def sanitize_name(text: str) -> str:
+    """File name -> safe library part name: drop extension, junk tokens (final, copy, new, vN, (N)),
+    non [A-Za-z0-9_-] runs -> '_', trim '_', max 60 chars, fallback 'Object'."""
+    t = str(text).strip()
+    if Path(t).suffix:
+        t = Path(t).stem
+    t = _JUNK.sub(" ", t)
+    t = re.sub(r"[^A-Za-z0-9_-]+", "_", t)
+    t = re.sub(r"_+", "_", t).strip("_")[:60].strip("_")
+    return t or "Object"
+
+
+def next_version_name(title: str, existing_names) -> str:
+    """Return 'Title_vN' (no extension), N = max existing version + 1 (start v1).
+    existing_names may carry extensions and any case; textures like Title_v2_diff.jpg count."""
+    safe = re.sub(r"[^\w\-]+", "_", title.strip()).strip("_") or "Object"
+    pat = re.compile(r"^" + re.escape(safe) + r"_v(\d+)(?:[._].*)?$", re.IGNORECASE)
+    best = 0
+    for n in existing_names:
+        m = pat.match(Path(str(n)).name)
+        if m:
+            best = max(best, int(m.group(1)))
+    return f"{safe}_v{best + 1}"
+
+
+def _names(resp: Any) -> list[str]:
+    """Collect 'name' strings from any list of dicts inside a Tapir response."""
+    out: list[str] = []
+    if isinstance(resp, dict):
+        for v in resp.values():
+            if isinstance(v, list):
+                for it in v:
+                    if isinstance(it, dict):
+                        n = it.get("name") or it.get("fileName")
+                        if isinstance(n, str):
+                            out.append(n)
+                        else:
+                            out += _names(it)
+                    elif isinstance(it, str):
+                        out.append(it)
+            elif isinstance(v, dict):
+                out += _names(v)
+    return out
+
+
+class ArchicadLink:
+    def __init__(self, port: Optional[int] = None, timeout: float = 30.0, scan_timeout: float = 0.4,
+                 host: str = HOST):
+        if port is None and os.environ.get("OC_AC_PORT", "").isdigit():
+            port = int(os.environ["OC_AC_PORT"])   # set by the Tapir launcher: try that Archicad first
+        self.port = port
+        self.timeout = timeout
+        self.scan_timeout = scan_timeout
+        self.host = host
+
+    # ---- transport
+    def _post(self, port: int, command: str, params: Optional[dict], timeout: float) -> dict:
+        body = {"command": "API.ExecuteAddOnCommand", "parameters": {
+            "addOnCommandId": {"commandNamespace": NAMESPACE, "commandName": command},
+            "addOnCommandParameters": params or {}}}
+        req = urllib.request.Request(f"http://{self.host}:{port}", data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        if not data.get("succeeded", False):
+            raise TapirError(f"{command}: {data.get('error') or data}")
+        resp = (data.get("result") or {}).get("addOnCommandResponse", {})
+        if isinstance(resp, dict) and "error" in resp:
+            raise TapirError(f"{command}: {resp['error']}")
+        return resp
+
+    def call(self, command: str, params: Optional[dict] = None) -> dict:
+        if self.port is None and not self.connect():
+            raise TapirError("no Archicad/Tapir found on ports 19723-19743")
+        return self._post(self.port, command, params, self.timeout)
+
+    # ---- API
+    def connect(self) -> bool:
+        """Scan 19723-19743 (current port first) for a Tapir answering GetProductInfo."""
+        ports = ([self.port] if self.port else []) + [p for p in PORT_RANGE if p != self.port]
+        for p in ports:
+            try:
+                # GetAddOnVersion proves both Archicad AND the Tapir add-on answer on this port.
+                # (GetProductInfo is a built-in API.* command, not a TapirCommand -> always failed.)
+                self._post(p, "GetAddOnVersion", None, self.scan_timeout)
+                self.port = p
+                return True
+            except Exception:
+                continue
+        self.port = None
+        return False
+
+    def info(self) -> dict:
+        if self.port is None and not self.connect():
+            raise TapirError("no Archicad/Tapir found on ports 19723-19743")
+        body = json.dumps({"command": "API.GetProductInfo"}).encode("utf-8")
+        req = urllib.request.Request(f"http://{self.host}:{self.port}", data=body,
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        return {"port": self.port, **(data.get("result") or {}),
+                "tapir_version": self.call("GetAddOnVersion").get("version")}
+
+    def list_surfaces(self) -> list[str]:
+        r = self.call("GetAttributesByType", {"attributeType": "Surface"})
+        return sorted(set(_names(r)), key=str.lower)
+
+    def list_library_parts(self, type_id: Optional[str] = None) -> list[str]:
+        p = {"filterByTypeId": type_id} if type_id else {}
+        return _names(self.call("GetAvailableLibraryParts", p))
+
+    def _stems(self) -> list[str]:
+        return [Path(n).stem if n.lower().endswith(".gsm") else n for n in self.list_library_parts()]
+
+    def embed(self, result: BuildResult, name: Optional[str] = None) -> dict:
+        """Copy gsm (+textures, renamed to TextureRef.name) into embedded folder ObjectCreator.
+        `name` = explicit library part name (default: gsm file stem). Never overwrites; name bumped if taken.
+        Truth = library listing afterwards."""
+        gsm = Path(result.gsm_path)
+        if not gsm.is_file():
+            raise TapirError(f"gsm not found: {gsm}")
+        stem = name or gsm.stem
+        existing = self._stems()
+        if any(stem.lower() == e.lower() for e in existing):
+            m = re.match(r"^(.*?)_v\d+$", stem)
+            stem = next_version_name(m.group(1) if m else stem, existing + [stem])
+        gsm_name = stem + ".gsm"
+        err = None
+        with tempfile.TemporaryDirectory(prefix="objcreator_") as td:
+            tdp = Path(td)
+            shutil.copy2(gsm, tdp / gsm_name)
+            files = [{"path": str(tdp / gsm_name)}]
+            for t in result.textures:
+                src = Path(t.path)
+                if src.is_file():
+                    shutil.copy2(src, tdp / t.name)
+                    files.append({"path": str(tdp / t.name)})
+            try:
+                self.call("CopyFilesIntoEmbeddedLibrary",
+                          {"files": files, "targetFolder": TARGET_FOLDER, "overwriteIfExists": False})
+            except Exception as e:  # error reports unreliable: verify by listing
+                err = str(e)
+        try:
+            self.call("ReloadLibraries")
+        except Exception:
+            pass
+        ok = stem.lower() in [s.lower() for s in self._stems()]
+        return {"ok": ok, "name": stem, "gsm_name": gsm_name, "folder": TARGET_FOLDER,
+                "files": [Path(f["path"]).name for f in files], "reported_error": err}
+
+    def place(self, gsm_name: str, x: float = 0.0, y: float = 0.0, z: float = 0.0,
+              parameters: Optional[dict] = None) -> dict:
+        """Create one Object from a loaded library part (name with or without .gsm)."""
+        name = Path(gsm_name).stem if gsm_name.lower().endswith(".gsm") else gsm_name
+        obj: dict = {"libraryPartName": name, "coordinates": {"x": x, "y": y, "z": z}}
+        if parameters:
+            obj["parameters"] = [{"name": k, "value": v} for k, v in parameters.items()]
+        return self.call("CreateObjects", {"objectsData": [obj]})
