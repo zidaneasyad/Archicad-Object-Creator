@@ -31,14 +31,20 @@ def test_ui_smoke(tmp_path):
     from objcreator.testobject import make_chair_glb
     assets = [(n, p) for n, p in ASSETS if p.is_file()]        # test_assets/ is not in the public repo
     assets.append(("proc_chair", Path(make_chair_glb(str(tmp_path / "src")))))
+    from objcreator.build import find_converter
+    try:
+        has_converter = bool(find_converter())
+    except Exception:
+        has_converter = False
     for name, path in assets:
         win.open_file(str(path))
         assert win.wait_idle(240), f"{name}: jobs did not finish"
         assert win.asset is not None and win.fits, name
-        win.build_gsm()
-        assert win.wait_idle(240)
-        assert win.result is not None and Path(win.result.gsm_path).is_file(), name
-        assert win.result.gsm_bytes > 0
+        if has_converter:   # Build GSM needs Archicad 30's LP_XMLConverter (absent on CI runners)
+            win.build_gsm()
+            assert win.wait_idle(240)
+            assert win.result is not None and Path(win.result.gsm_path).is_file(), name
+            assert win.result.gsm_bytes > 0
         win.snapshot(str(OUT / f"ui_{name}.png"))
         # Optimised preview from the top at each LOD (plan lines off), then with the Faithful-2D plan overlay
         win.set_view("top")
