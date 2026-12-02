@@ -21,6 +21,9 @@ jobs:
       QT_QPA_PLATFORM: offscreen
     steps:
       - uses: actions/checkout@v4
+      # CI runners have no GPU/OpenGL: VTK offscreen rendering access-violates without it.
+      # This action installs a software OpenGL (Mesa) on Windows / sets up a display elsewhere.
+      - uses: pyvista/setup-headless-display-action@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
