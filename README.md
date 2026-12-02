@@ -8,11 +8,15 @@ library-part budget with three levels of detail, bakes a faithful 2D plan symbol
 geometry, keeps textures, exposes the same settings as Archicad's own 3D import, and embeds the result through the
 Tapir add-on. It is standalone: no Rhino, SketchUp or Blender needed.
 
-![Object Creator window](docs/img/ui.png)
+![Object Creator: original vs optimised, 51,653 → 2,071 faces](docs/img/ui_3d.png)
 
-| Baked 2D plan symbol | Plan lines over the optimised view |
+| Source model in Rhino (textured, deliberately messy) | Full hidden-line 2D plan, as baked into the .gsm |
 |---|---|
-| ![plan](docs/img/plan.png) | ![top plan](docs/img/top_plan.png) |
+| ![source](docs/img/sample_source_rhino.png) | ![plan](docs/img/ui_plan.png) |
+
+*Sample: "Rockingchair 01" from [Poly Haven](https://polyhaven.com/a/Rockingchair_01) (CC0), saved as a deliberately
+messy Rhino 8 file (4× over-tessellated, hidden duplicate seat, mirrored blocks, junk fragments, embedded texture).
+Object Creator drops the junk, builds 3 LODs with a textured Detailed level and a full 2D plan in 1.8 MB.*
 
 ## Features
 
