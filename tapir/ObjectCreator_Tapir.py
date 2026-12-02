@@ -93,6 +93,19 @@ def pick_python() -> str:
               "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"):
         if Path(p).exists():
             return p
+    if os.name == "nt":                                   # Windows: py launcher, python.org and uv installs
+        try:
+            out = subprocess.run(["py", "-3.12", "-c", "import sys; print(sys.executable)"],
+                                 capture_output=True, text=True, timeout=30)
+            if out.returncode == 0 and out.stdout.strip():
+                return out.stdout.strip()
+        except Exception:
+            pass
+        cands = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python" / "Python312" / "python.exe"]
+        cands += sorted((Path(os.environ.get("APPDATA", "")) / "uv" / "python").glob("cpython-3.12*/python.exe"))
+        for c in cands:
+            if c.is_file():
+                return str(c)
     raise RuntimeError(
         f"Object Creator needs Python 3.12 (found {platform.python_version()}).\n"
         "Install Python 3.12 from python.org, then run this script again.")
