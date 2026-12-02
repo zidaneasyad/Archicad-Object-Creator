@@ -238,7 +238,14 @@ class PlanView(QWidget):
     def set_plan(self, plan):
         self.plan = plan
         self._paths = None
+        if plan is not None:
+            self._status = ""
         self.fit()
+
+    def set_status(self, text: str):
+        """Message shown while there is no plan (baking / waiting / error)."""
+        self._status = text
+        self.update()
 
     def fit(self):
         self.zoom, self.pan = 1.0, QPointF(0, 0)
@@ -339,7 +346,8 @@ class PlanView(QWidget):
         p.fillRect(self.rect(), paper)
         if not self.plan or not (self.plan.outline or self.plan.inner):
             p.setPen(QColor(t["MUTED"]))
-            p.drawText(self.rect(), Qt.AlignCenter, "No plan yet")
+            msg = getattr(self, "_status", "") or ("Plan is empty for this object" if self.plan else "No plan yet")
+            p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, msg)
             return
         if self._paths is None:
             self._build()

@@ -380,6 +380,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(views, "3D")
         self.plan_view = PlanView()
         self.tabs.addTab(self.plan_view, "Plan 2D")
+        self.tabs.currentChanged.connect(self._tab_changed)
 
         corner = QWidget()
         cl = QHBoxLayout(corner)
@@ -612,6 +613,8 @@ class MainWindow(QMainWindow):
         w.progress.connect(self._on_progress)
         w.result.connect(on_result)
         w.failed.connect(lambda m: self._say(f"{kind} failed: {m}", warn=True))
+        if kind == "plan":
+            w.failed.connect(lambda m: self.plan_view.set_status(f"Plan bake failed: {m}"))
         w.cancelled.connect(lambda: self._say("Cancelled"))
         w.finished.connect(lambda: self._job_end(w))
         self._set_busy_state()
@@ -771,9 +774,23 @@ class MainWindow(QMainWindow):
             self.v_opt.set_heatmap(True)
         self._update_stats()
 
+    def _tab_changed(self, idx: int):
+        """Opening the Plan 2D tab always ends with a plan: bake now if none is there or coming."""
+        if self.tabs.widget(idx) is not self.plan_view:
+            return
+        if self.asset is None:
+            self.plan_view.set_status("Open a 3D file first")
+        elif self.plan is None or self.plan_stale:
+            if self._busy():
+                self.plan_stale = True                 # _job_end bakes it when the current job ends
+                self.plan_view.set_status("Plan will bake when the current job finishes…")
+            else:
+                self._start_plan()
+
     def _start_plan(self):
         asset, s = self.asset, self.settings()
         self.plan_stale = False
+        self.plan_view.set_status("Baking plan… (large meshes take 10–30 s)")
         self._say("Baking plan…")
 
         def job(progress, cancel):
