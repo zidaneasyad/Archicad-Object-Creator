@@ -22,6 +22,7 @@ for pkg in ("trimesh", "rhino3dm", "assimp_py",
 
 # v2 = stdlib HTTP server + static web UI. objcreator.ui is the retired Qt UI: leave it out.
 hiddenimports += [m for m in collect_submodules("objcreator") if not m.startswith("objcreator.ui")]
+hiddenimports += ["manifold3d", "lark"]
 
 datas += [(str(ROOT / "objcreator" / "web"), "objcreator/web")]   # served by objcreator.server.app (WEB_DIR)
 
