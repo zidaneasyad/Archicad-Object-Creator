@@ -24,6 +24,7 @@ import logging
 import math
 import re
 import struct
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -986,9 +987,36 @@ def _tess_face(brep, fi: int, n: int = 24):
 
 
 # ======================================================================= ifcopenshell
-def _load_ifc(p: Path, s: Settings) -> _Raw:
+IFC_PIP_SPEC = "ifcopenshell==0.9.0.post1"
+
+
+def _import_ifcopenshell():
+    """Import ifcopenshell; if missing, pip-install it into the running env (source installs only)."""
+    try:
+        import ifcopenshell
+        import ifcopenshell.geom
+        return ifcopenshell
+    except ImportError:
+        pass
+    if getattr(sys, "frozen", False):
+        raise RuntimeError("IFC import is not available in this build. Run from source (python -m objcreator) "
+                           "or install it there with: pip install " + IFC_PIP_SPEC)
+    import importlib
+    import subprocess
+    log.warning("IFC support missing: installing %s into %s (one-time, may take a few minutes) ...",
+                IFC_PIP_SPEC, sys.executable)
+    r = subprocess.run([sys.executable, "-m", "pip", "install", IFC_PIP_SPEC], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("pip install " + IFC_PIP_SPEC + " failed:\n" + (r.stderr or r.stdout)[-800:])
+    importlib.invalidate_caches()
     import ifcopenshell
     import ifcopenshell.geom
+    log.warning("ifcopenshell installed; loading IFC")
+    return ifcopenshell
+
+
+def _load_ifc(p: Path, s: Settings) -> _Raw:
+    ifcopenshell = _import_ifcopenshell()
 
     f = ifcopenshell.open(str(p))
     st = ifcopenshell.geom.settings()

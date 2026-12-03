@@ -8,7 +8,7 @@ ROOT = Path(SPECPATH).resolve().parent
 IS_MAC = sys.platform == "darwin"
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("vtkmodules", "pyvista", "pyvistaqt", "trimesh", "rhino3dm", "ifcopenshell", "assimp_py",
+for pkg in ("vtkmodules", "pyvista", "pyvistaqt", "trimesh", "rhino3dm", "assimp_py",
             "fast_simplification", "rtree", "mapbox_earcut", "contourpy", "shapely", "collada", "lxml",
             "scipy", "networkx", "PIL"):
     try:
@@ -22,7 +22,7 @@ for pkg in ("vtkmodules", "pyvista", "pyvistaqt", "trimesh", "rhino3dm", "ifcope
 
 hiddenimports += collect_submodules("objcreator")
 hiddenimports += ["vtkmodules.all", "vtkmodules.util.numpy_support", "vtkmodules.qt.QVTKRenderWindowInteractor",
-                  "PySide6.QtOpenGLWidgets", "PySide6.QtOpenGL", "PySide6.QtSvg", "matplotlib", "manifold3d", "lark"]
+                  "PySide6.QtOpenGLWidgets", "PySide6.QtOpenGL", "matplotlib", "manifold3d", "lark"]
 
 datas += [
     (str(ROOT / "objcreator" / "ui" / "theme.qss"), "objcreator/ui"),
@@ -59,4 +59,4 @@ coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="ObjectCre
 if IS_MAC:
     app = BUNDLE(coll, name="ObjectCreator.app", bundle_identifier="com.enzymeapd.objectcreator",
                  icon=str(ROOT / "packaging" / "icon.png"),
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "1.0.0"})
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "1.1.0"})
