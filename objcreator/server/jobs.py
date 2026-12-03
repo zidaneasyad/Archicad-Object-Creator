@@ -352,11 +352,12 @@ class JobManager:
         s = S.to_engine(sapi, out_dir=str(out), default_name=rec.default_name)
         _, fk, pk = S.keys(sapi, rec.source_path, rec.load_key)
         fits = plan = None
+        fit_warns: list = []
         reused = {"fit": False, "plan": False}
         if fit_id:
             fr = self.state.fit(fit_id)
             if fr.asset_id == rec.asset_id and fr.key == fk and fr.mode == sapi["mode"]:
-                fits, reused["fit"] = fr.fits, True
+                fits, reused["fit"], fit_warns = fr.fits, True, list(fr.warnings)
         if plan_id:
             pr = self.state.plan(plan_id)
             if pr.asset_id == rec.asset_id and pr.key == pk:
@@ -366,6 +367,8 @@ class JobManager:
             fn = getattr(build_mod, "build_asis", None)
             if fn is not None:
                 res = fn(rec.asset, s, progress=prog, cancel=job.cancel, fits=fits, plan=plan)
+                if fit_warns:                    # build_asis only reports fit warnings when it fits itself
+                    res.warnings = list(dict.fromkeys(fit_warns + list(res.warnings)))
             else:                                    # legacy single-level path: refits and re-bakes (spec gap G1)
                 res = build_mod.build(rec.asset, s, progress=prog, cancel=job.cancel)
                 reused = {"fit": False, "plan": False}
