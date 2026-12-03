@@ -64,7 +64,7 @@ or `ObjectCreator-Windows.bat <branch-or-tag>` (default `main`).
 ### From source (developers)
 ```
 python -m venv .venv             # Python 3.12 (or: uv venv --python 3.12)
-.venv\Scriptsctivate           # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate           # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt  # or: uv pip install -r requirements.txt
 python -m objcreator             # optional: python -m objcreator path/to/file.glb
 ```
