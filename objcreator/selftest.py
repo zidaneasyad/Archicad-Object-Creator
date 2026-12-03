@@ -160,7 +160,8 @@ def run(argv: list[str]) -> int:
         if fh:
             fh.write(line + "\n")
         try:
-            print(line)
+            if sys.stdout is not fh:      # windowed exe: stdout was redirected to the log already
+                print(line)
         except Exception:  # noqa: BLE001
             pass
 
