@@ -302,6 +302,8 @@ class JobManager:
                        default_name=archicad.sanitize_name(path.name), load_key=lk, settings=job.settings,
                        dir=self.state.asset_dir(aid))
         State.init_mids(rec)
+        if job.cancel.is_set():                  # cancelled/superseded during merge: register nothing, queue no follow-ups
+            return {}
         for gone in self.state.add_asset(rec):
             self.bus.publish("asset", {"asset_id": gone, "evicted": True})
         job.asset_id = aid
