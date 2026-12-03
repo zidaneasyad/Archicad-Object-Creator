@@ -5,6 +5,11 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 
+# v2 retired the Qt UI (objcreator/ui). Skip the whole module when PySide6/pyvista are not installed.
+pytest.importorskip("PySide6")
+pytest.importorskip("pyvista")
+pytest.importorskip("pyvistaqt")
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "tests" / "out"
 ASSETS = [("chair_3dm", ROOT / "test_assets" / "chair" / "Series+7+dining+chair.3dm"),

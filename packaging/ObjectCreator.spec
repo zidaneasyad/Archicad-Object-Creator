@@ -8,7 +8,7 @@ ROOT = Path(SPECPATH).resolve().parent
 IS_MAC = sys.platform == "darwin"
 
 datas, binaries, hiddenimports = [], [], []
-for pkg in ("vtkmodules", "pyvista", "pyvistaqt", "trimesh", "rhino3dm", "ifcopenshell", "assimp_py",
+for pkg in ("trimesh", "rhino3dm", "assimp_py",
             "fast_simplification", "rtree", "mapbox_earcut", "contourpy", "shapely", "collada", "lxml",
             "scipy", "networkx", "PIL"):
     try:
@@ -20,14 +20,10 @@ for pkg in ("vtkmodules", "pyvista", "pyvistaqt", "trimesh", "rhino3dm", "ifcope
     binaries += b
     hiddenimports += h
 
-hiddenimports += collect_submodules("objcreator")
-hiddenimports += ["vtkmodules.all", "vtkmodules.util.numpy_support", "vtkmodules.qt.QVTKRenderWindowInteractor",
-                  "PySide6.QtOpenGLWidgets", "PySide6.QtOpenGL", "PySide6.QtSvg", "matplotlib", "manifold3d", "lark"]
+# v2 = stdlib HTTP server + static web UI. objcreator.ui is the retired Qt UI: leave it out.
+hiddenimports += [m for m in collect_submodules("objcreator") if not m.startswith("objcreator.ui")]
 
-datas += [
-    (str(ROOT / "objcreator" / "ui" / "theme.qss"), "objcreator/ui"),
-    (str(ROOT / "packaging" / "icon_256.png"), "objcreator/ui"),   # window/taskbar icon
-]
+datas += [(str(ROOT / "objcreator" / "web"), "objcreator/web")]   # served by objcreator.server.app (WEB_DIR)
 
 a = Analysis(
     [str(ROOT / "objcreator" / "__main__.py")],
@@ -35,10 +31,8 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    excludes=["tkinter", "IPython", "jupyter", "notebook", "pytest", "PyQt5", "PyQt6", "PySide2",
-              "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtQuick", "PySide6.QtQml",
-              "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf", "PySide6.QtCharts",
-              "PySide6.QtDataVisualization", "PySide6.QtBluetooth", "PySide6.QtSql", "PySide6.QtTest"],
+    excludes=["tkinter", "IPython", "jupyter", "notebook", "pytest", "matplotlib", "PyQt5", "PyQt6", "PySide2", "PySide6",
+              "shiboken6", "vtk", "vtkmodules", "pyvista", "pyvistaqt", "ifcopenshell", "objcreator.ui"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
@@ -46,12 +40,12 @@ exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
     name="ObjectCreator",
-    console=False,            # windowed: no console window. --selftest writes selftest.log next to the exe
+    console=False,            # no console window: server runs in background, opens the browser. --selftest writes selftest.log next to the exe
     debug=False,
     strip=False,
     upx=False,
     disable_windowed_traceback=False,
-    target_arch=None,         # mac: native arch of the runner (arm64 on macos-14)
+    target_arch=None,         # mac: native arch of the runner (arm64 on macos-15)
     codesign_identity=None,   # mac: ad-hoc signing is done by build_mac.sh
     icon=str(ROOT / "packaging" / ("icon.png" if IS_MAC else "icon.ico")),  # exe/app thumbnail
 )
@@ -59,4 +53,4 @@ coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="ObjectCre
 if IS_MAC:
     app = BUNDLE(coll, name="ObjectCreator.app", bundle_identifier="com.enzymeapd.objectcreator",
                  icon=str(ROOT / "packaging" / "icon.png"),
-                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "1.0.0"})
+                 info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": "2.0.0"})

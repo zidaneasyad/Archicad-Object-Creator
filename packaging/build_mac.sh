@@ -17,4 +17,5 @@ APP=dist/ObjectCreator.app
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP" && echo "ad-hoc signature OK"
 du -sh "$APP"
+echo "Launch: open $APP  (starts the local server and opens the browser)"
 echo "Self-test: $APP/Contents/MacOS/ObjectCreator --selftest"
