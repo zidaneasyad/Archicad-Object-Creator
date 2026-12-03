@@ -1,6 +1,6 @@
 # Archicad Object Creator
 
-**Step-by-step guides for architects: [macOS guide](docs/GUIDE_MAC.md) | [Windows guide](docs/GUIDE_WINDOWS.md)**
+**Step-by-step guides for architects: [macOS guide](docs/GUIDE_MAC.md) | [Windows guide](docs/GUIDE_WINDOWS.md)** (v1 stays downloadable: tags `v1.0.1` / `v1.1.0`, branch `v1`)
 
 *Developed by Zidane Asyad as part of R&D on AI in architecture workflows at
 [ENZYME APD](https://github.com/ENZYME-APD), Graphisoft/Archicad partner and maker of the Tapir add-on.*
@@ -39,31 +39,32 @@ Object Creator drops the junk, builds 3 LODs with a textured Detailed level and 
 
 ## Requirements
 
-- Windows 10/11 x64, or macOS 14+ (Apple Silicon or Intel).
+- Windows 10/11 x64, or macOS 14+ (Apple Silicon or Intel), and a web browser.
 - **Archicad 30** (its `LP_XMLConverter` compiles the `.gsm`; found automatically, or set `OC_LPXML`).
 - The **Tapir add-on for Archicad 30** for *Send to Archicad*: <https://github.com/ENZYME-APD/tapir-archicad-automation>.
 - No Rhino needed.
 
 ## Installation
 
-### A. Run from the Archicad Tapir palette (recommended, featured for Mac)
-1. Install **Python 3.12** from python.org.
-2. Install the Tapir add-on for Archicad 30.
-3. Copy `tapir/ObjectCreator_Tapir.py` into Tapir's scripts folder (set Tapir's Python to `python3.12` if it asks).
-4. Click it in the Tapir palette. The first run (about 5-10 min, ~600 MB) creates a private Python environment in
-   `~/Library/Application Support/ObjectCreator` (Windows: `%LOCALAPPDATA%\ObjectCreator`), downloads the app from
-   the `main` branch of this repo and installs the libraries (`pip --only-binary`). Later runs open in seconds and
-   update themselves when `main` has a new commit. Logs: `launcher.log` and `app.log` in that folder.
+Object Creator v2 runs as a small local server and opens in your web browser. No Qt window, no admin rights.
 
-### B. Download a release
-Get the zip from [Releases](../../releases).
-- **Windows:** unzip, run `ObjectCreator.exe`. Keep the `_internal` folder next to it. SmartScreen: *More info > Run anyway*.
-- **macOS (Apple Silicon):** unzip, **right-click > Open** the first time (ad-hoc signed, not notarised).
+| | macOS 14+ (Apple Silicon / Intel) | Windows 10/11 x64 |
+|---|---|---|
+| **A. One-click installer (recommended)** | [`install/ObjectCreator-Mac.command`](install/ObjectCreator-Mac.command), right-click > Open. Installs uv + Python 3.12 + the app, adds `~/Applications/Object Creator.app` | [`install/ObjectCreator-Windows.bat`](install/ObjectCreator-Windows.bat), double-click. Installs uv + Python 3.12 + the app, adds Start-menu and desktop shortcuts |
+| **B. Prebuilt download** | macOS zip from [Releases](../../releases) (unsigned: right-click > Open) | `ObjectCreator-windows-x64.zip` from [Releases](../../releases) (SmartScreen: More info > Run anyway) |
+| **C. Archicad Tapir palette** | `tapir/ObjectCreator_Tapir.py` (needs Python 3.12) | `tapir/ObjectCreator_Tapir.py` (needs Python 3.12) |
+| **Step-by-step guide** | [docs/GUIDE_MAC.md](docs/GUIDE_MAC.md) | [docs/GUIDE_WINDOWS.md](docs/GUIDE_WINDOWS.md) |
 
-### C. From source (developers)
+Re-running the installer updates the app. Install another version with `ObjectCreator-Mac.command <branch-or-tag>`
+or `ObjectCreator-Windows.bat <branch-or-tag>` (default `main`).
+
+**v1 (Qt desktop app) is still available:** download the `v1.0.1` or `v1.1.0` release, or use the
+[`v1` branch](../../tree/v1).
+
+### From source (developers)
 ```
 python -m venv .venv             # Python 3.12 (or: uv venv --python 3.12)
-.venv\Scripts\activate           # macOS/Linux: source .venv/bin/activate
+.venv\Scriptsctivate           # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt  # or: uv pip install -r requirements.txt
 python -m objcreator             # optional: python -m objcreator path/to/file.glb
 ```

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """
-Object Creator - launcher for the Tapir palette in Archicad 30 (macOS and Windows).
+Object Creator v2 - launcher for the Tapir palette in Archicad 30 (macOS and Windows).
 
 Put this file in your Tapir scripts folder and run it from the Tapir palette.
 
 First run  : creates a private Python environment, downloads Object Creator from GitHub and
-             installs its libraries (~5-10 min, ~600 MB, needs internet). Progress is logged.
-Later runs : opens the Object Creator window in a few seconds. The app finds the running
-             Archicad through Tapir, so "Send to Archicad" adds the object to THIS project's library.
+             installs its libraries (~5-10 min, needs internet). Progress is logged.
+Later runs : starts the local Object Creator server and opens it in your default browser in a few
+             seconds (if it is already running, the same browser tab is reused). The app finds the
+             running Archicad through Tapir, so "Send to Archicad" adds the object to THIS project's library.
 
 Requirements: Python 3.12 (python.org installer or Homebrew) - the same Python that
 Tapir uses to run scripts. macOS 14+ on Apple Silicon or Intel; Windows 10/11 x64.
@@ -28,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 REPO = "zidaneasyad/Archicad-Object-Creator"
-BRANCH = "main"
+BRANCH = os.environ.get("OC_REF", "main")   # branch or commit to install; override with OC_REF
 APP_NAME = "ObjectCreator"
 SUPPORTED_PY = ((3, 12),)   # assimp-py ships wheels for 3.12+ only
 
@@ -199,7 +200,7 @@ def main(argv: list[str]) -> int:
             if fresh:
                 alert("Object Creator", "First run: downloading and installing Object Creator.\n"
                                         "This takes about 5-10 minutes. Archicad stays usable; "
-                                        "the window opens when it is done.")
+                                        "your browser opens when it is done.")
             download_source(sha)
             st["sha"] = sha
             save_state(st)
@@ -211,12 +212,13 @@ def main(argv: list[str]) -> int:
         port = tapir_port(argv)
         if port:
             env["OC_AC_PORT"] = port            # ArchicadLink scans 19723-19743 anyway
-        log("starting Object Creator window ...")
+        log("starting Object Creator (it opens in your browser) ...")
         kw = {"start_new_session": True} if os.name != "nt" else \
              {"creationflags": 0x00000008 | 0x00000200}   # DETACHED_PROCESS | NEW_PROCESS_GROUP
         subprocess.Popen([str(venv_python()), "-m", "objcreator"], cwd=str(SRC), env=env,
                          stdout=open(HOME / "app.log", "a"), stderr=subprocess.STDOUT, **kw)
-        log("Object Creator is running (this palette run can be closed).")
+        log("Object Creator is running: look for the new browser tab (this palette run can be closed). "
+            "The server stops by itself after about 10 minutes without a browser tab.")
         return 0
     except subprocess.CalledProcessError as e:
         alert("Object Creator - install failed",

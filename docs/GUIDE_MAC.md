@@ -1,47 +1,94 @@
 # Object Creator on Mac (step by step)
 
-Turn a 3D file into an Archicad object, from inside Archicad. Works on macOS 14 or newer, Apple Silicon and Intel.
+Turn almost any 3D file into an Archicad object (`.gsm`). Works on macOS 14 or newer, Apple Silicon and Intel.
+Object Creator runs on your Mac and opens in your web browser. Nothing is uploaded anywhere.
 
-## What you need
-1. Archicad 30.
-2. The Tapir add-on for Archicad 30: <https://github.com/ENZYME-APD/tapir-archicad-automation>
-3. Python 3.12 from <https://www.python.org/downloads/> (the Tapir route needs it).
-4. Internet for the first run (about 600 MB download).
+Windows colleagues: see the [Windows guide](GUIDE_WINDOWS.md). It has the same sections in the same order.
 
-## Install (once)
-1. Install Python 3.12 (double-click the python.org installer).
-2. Install the Tapir add-on in Archicad 30 and restart Archicad.
-3. Download `tapir/ObjectCreator_Tapir.py` from this repository.
-4. Copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose `python3.12`.
-5. Open Archicad, open your project, and click **ObjectCreator_Tapir** in the Tapir palette.
-6. **The first run takes 5-10 minutes** (it builds a private Python environment and downloads the libraries). A dialog
-   appears if something fails. Wait until the Object Creator window opens.
-7. Next runs open in a few seconds and update themselves when a new version is published.
+**What you need**
+- **Archicad 30 installed** on this Mac. Object Creator uses its converter (`LP_XMLConverter`) to make the `.gsm` file. Archicad does **not** have to be running just to save a `.gsm`.
+- For **Send to Archicad** only: Archicad 30 running with a project open, and the free
+  [Tapir add-on](https://github.com/ENZYME-APD/tapir-archicad-automation).
+- Internet for the first install (a few hundred MB).
+- You do **not** need to install Python or anything else yourself.
 
-## Daily use
-1. Open your project in Archicad, click **ObjectCreator_Tapir** in the Tapir palette.
-2. Click **Open...** and pick your 3D file (OBJ, FBX, GLB/glTF, 3DM, IFC, STL, DAE...).
+## Install
+
+Pick one. **A is the easiest and recommended.**
+
+### A. One-click installer (recommended)
+1. Download `ObjectCreator-Mac.command` from the [install folder of this repository](../install/) (open the file, click the download button).
+2. Open the **Downloads** folder and **right-click the file > Open**, then click **Open** in the question that appears (see *First open* below).
+3. A Terminal window opens and shows the steps. It installs a small helper called *uv*, a private Python 3.12 and the libraries, then puts **Object Creator** in the *Applications* folder inside your home folder (`~/Applications`). The first time takes about 5-10 minutes. It needs no administrator password and changes nothing else on your Mac.
+4. When it says **Done**, press Enter and close Terminal. Find **Object Creator** with Spotlight (Cmd+Space) or in `~/Applications`, and drag it to the Dock if you like.
+
+### B. Prebuilt download
+1. Open the [Releases](../../../releases) page and download the macOS zip.
+2. Double-click the zip to unzip it, and drag **ObjectCreator.app** to Applications.
+3. Open it the first time as described in *First open* below.
+
+### C. Archicad Tapir palette script
+Use this if you want to start Object Creator from inside Archicad.
+1. Install **Python 3.12** from <https://www.python.org/downloads/> and the Tapir add-on for Archicad 30. Restart Archicad.
+2. Download `tapir/ObjectCreator_Tapir.py` from this repository and copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose `python3.12`.
+3. In Archicad click **ObjectCreator_Tapir** in the Tapir palette. The first run takes 5-10 minutes (a dialog tells you). After that, your browser opens Object Creator in a few seconds and the script updates the app by itself.
+
+## First open
+
+Apple warns about apps that do not come from the App Store. Object Creator is safe, but it is not signed with a paid Apple certificate, so you confirm once:
+1. **Right-click** the file (the installer, or the app from option B) and choose **Open**. A double-click would only show a "cannot be opened" message.
+2. In the dialog click **Open**.
+3. If there is no Open button: **System Settings > Privacy & Security**, scroll down to the message about Object Creator and click **Open Anyway**.
+
+The launcher made by option A (`~/Applications/Object Creator.app`) opens with a normal double-click, no warning.
+
+## Using the app
+
+![Object Creator in the browser: original and result side by side](img/v2/v2-3d.png)
+
+1. Open **Object Creator**. Your browser shows the app. At the top, the status chip says whether Archicad is connected.
+2. Click **Open...** (or drag your file into the page) and pick your 3D file: OBJ, FBX, GLB/glTF, 3DM, IFC, STL, DAE and more.
 3. Check the size. The *Detected* line shows the guessed unit. If the object looks huge or tiny, change **Unit**.
-4. Pick the **Detail level** you want the object to open with (Medium is a good start).
-5. Set the **plan quality** under *More options* (Full = best 2D symbol).
-6. Type the **Archicad name** (the name in the library).
-7. Click **Build GSM**. Read the NOTES box for warnings.
-8. Click **Send to Archicad**. The object is now in your project's library.
+4. Choose what you want to do:
+   - **Convert as-is**: a faithful copy. Nothing is simplified and there is no size limit. Best when you want your model exactly as it is. A very large file only gives a warning.
+   - **Optimise**: makes the object light enough for a library part (2 MB limit) with three detail levels (Detailed, Medium, Simple). Best for objects you will place many times. The deviation view shows where the simplified version differs from the original.
+5. Look at the three views to check the result: 3D, the 2D floor-plan symbol and the materials.
+
+   | 3D, with the deviation view | 2D floor-plan symbol |
+   |---|---|
+   | ![deviation](img/v2/v2-3d-deviation.png) | ![plan](img/v2/v2-plan.png) |
+
+   ![Materials list](img/v2/v2-materials.png)
+
+6. Type the **Archicad name** (the name the object gets in the library).
+7. Click **Save .gsm...**. The file is written to the folder shown (default `~/ObjectCreator_out`). You can also download it as a zip. **This always works, even without Archicad or Tapir.**
+8. **Send to Archicad** appears active when the chip says *connected* (Archicad 30 open with a project, Tapir installed). It adds the object, with textures, to that project's library but does not place it. If the button is grey, hover it to read why.
 9. In Archicad choose the **Object tool**, find the name in the library list and click in the plan to place it.
 
-## Where things are
-- Program and logs: `~/Library/Application Support/ObjectCreator` (`launcher.log`, `app.log`).
-- Built files: `~/ObjectCreator_out` (or the folder shown in the window).
+![Convert as-is mode](img/v2/v2-convert-asis.png)
+
+When you are done, just close the browser tab. The program stops by itself after about 10 minutes.
+
+## Update
+- **Option A:** run `ObjectCreator-Mac.command` again (right-click > Open). It keeps your Python and only updates the app and the libraries, and takes a minute or two.
+- **Option B:** download the new zip from Releases and replace the app.
+- **Option C:** nothing to do, the script updates itself when a new version is published.
+- A specific version can be installed from Terminal, for example `bash ~/Downloads/ObjectCreator-Mac.command v2.0.0`.
+
+## Uninstall
+1. Drag `~/Applications/Object Creator.app` to the Trash (option B: the app you dragged to Applications).
+2. In Finder choose **Go > Go to Folder...** and type `~/.objcreator`, then delete that folder. It holds the private Python, the libraries and the logs. This is the only place the installer put files besides the app. (Option C keeps its files in `~/Library/Application Support/ObjectCreator`; delete that folder too.)
+3. Your objects in `~/ObjectCreator_out` and in Archicad stay. Delete them yourself if you want.
 
 ## Troubleshooting
-- **"Archicad: not connected":** is Tapir installed, and Archicad open with a project? Click the status chip to rescan.
-- **Build GSM cannot find the converter:** Archicad 30 must be installed. Otherwise set `OC_LPXML` to the full path of `LP_XMLConverter`.
-- **"App can't be opened" (release app only):** right-click the app > Open, or System Settings > Privacy & Security > Open Anyway.
-- **Wrong Python / launcher stops at start:** install Python 3.12 from python.org and run the script again. Python 3.11 is not enough (one required library has no wheel for it).
-- **File too big / warning about the scene:** very dense models are decimated to fit 2 MB; remove parts you do not need or raise the tolerance.
-- **Textures look white:** embedded textures are supported; check the unit first, then the material list in the window.
-- Still stuck: open `launcher.log` and `app.log` and attach them to a GitHub issue.
-
-## Other options (advanced)
-- Download the Mac app from Releases (Apple Silicon, ad-hoc signed, untested on real hardware).
-- Run from source: see the README.
+- **Nothing happens when I double-click the installer / "no permission":** the download lost its "can run" flag. In Terminal run `chmod +x ~/Downloads/ObjectCreator-Mac.command` and open it again with right-click > Open.
+- **"Cannot be opened because it is from an unidentified developer":** see *First open*.
+- **The installer stops with an error:** check the internet connection and run it again. It continues where it stopped.
+- **The browser does not open:** open `~/.objcreator/app.log` (Finder: Go > Go to Folder...); the address of the app is printed there, paste it into your browser. Or double-click the app again.
+- **Status chip says "Archicad: not connected":** is Archicad 30 running with a project open, and Tapir installed? Click the chip to rescan. You can still **Save .gsm...**.
+- **Save .gsm cannot find the converter:** Archicad 30 must be installed on this Mac (running is not needed). If it is in an unusual place, set the environment variable `OC_LPXML` to the full path of `LP_XMLConverter`.
+- **Object is huge or tiny:** change **Unit** (and check **Up axis**).
+- **Warning that the file is too big (Optimise):** very dense models are simplified to fit 2 MB. Use **Convert as-is** to keep everything, or remove parts you do not need.
+- **Textures look white:** check the unit first, then the materials list.
+- **Tapir script stops at start:** install Python 3.12 from python.org and run it again. Python 3.11 is not enough.
+- Still stuck: attach `~/.objcreator/app.log` and `~/.objcreator/server.log` to an issue on GitHub.
