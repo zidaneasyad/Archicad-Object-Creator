@@ -395,7 +395,8 @@ async function doSave(overwrite, nameOverride) {
     const done = await waitJob(j.job_id);
     S.prefs.save_folder = done.result.folder; put("/prefs", { save_folder: done.result.folder }).catch(() => {});
     dlg.close(); msg(`Saved ${done.result.files.join(", ")} to ${done.result.folder}`, "ok");
-    post("/os/reveal", { build_id: b.build_id }).catch(() => {});
+    // show the saved .gsm in the user's folder (build_id would open the temporary build folder)
+    post("/os/reveal", { path: done.result.folder + "/" + done.result.files[0] }).catch(() => {});
   } catch (e) {
     if (e.code === "exists") {
       note.className = "dlg-note err"; note.textContent = "A file with this name is already in that folder.";
