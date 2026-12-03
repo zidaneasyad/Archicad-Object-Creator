@@ -285,3 +285,51 @@ def build(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodFits |
     return BuildResult(gsm_path=gsm, xml_path=xmlp, textures=textures, gsm_bytes=size, fits=fits, plan=plan,
                        src_faces=src_faces, out_faces=sum(len(ft.mesh.faces) for ft in fits),
                        warnings=warnings, tolerance_used_mm=float(tol_used))
+
+
+def build_asis(asset: Asset, s: Settings, progress=None, cancel=None, fits=None, plan=None) -> BuildResult:
+    """Convert as-is: faithful mesh only (cleanup: weld, degenerate faces; no decimation), textures/PGON{2} frames,
+    one level, no budget loop. `fits` (list[Fit] from fit_parts_ex) and `plan` (Plan2D) may be passed in; missing ones
+    are computed. s.budget_mb is only a warning threshold: the gsm is never shrunk. iDetLevel3D is fixed + hidden."""
+    def prog(fr, msg):
+        if progress:
+            progress(max(0.0, min(1.0, fr)), msg)
+
+    s = dataclasses.replace(s, mode="faithful", multi_lod=False, keep_textures=True)
+    conv = find_converter()
+    out_dir = s.out_dir or tempfile.mkdtemp(prefix="oc_out_")
+    src_faces = sum(len(p.mesh.faces) for p in asset.parts)
+    warnings: list[str] = []
+
+    def warn(w):
+        if w not in warnings:
+            warnings.append(w)
+
+    if plan is None:
+        prog(0.0, "plan")
+        plan = bake_plan(asset, s, progress=lambda fr, m: prog(0.02 + 0.28 * fr, "plan"), cancel=cancel)
+    if fits is None:
+        fits, fw, _tol = fit_parts_ex(asset, s, progress=lambda fr, m: prog(0.3 + 0.3 * fr, m), cancel=cancel)
+        for w in fw:
+            warn(w)
+    _prepare_textures(asset, s, out_dir, warn)
+    tex_map = textured_materials(asset, fits, s)
+    textures, names = [], set()
+    for t in tex_map.values():
+        if t.name not in names:
+            names.add(t.name)
+            textures.append(t)
+    prog(0.7, "compile")
+    xml = library_xml(asset, fits, plan, s, textures, asis=True)
+    gsm, xmlp, log = compile_xml(xml, s.title, out_dir, textures, conv)
+    for ln in converter_errors(log):
+        warn("converter: " + ln)
+    size = os.path.getsize(gsm)
+    if size > s.budget_bytes:
+        warn(f"as-is file is {size / 1048576:.2f} MB (over {s.budget_mb:g} MB); not reduced")
+    if textures:
+        _copy_textures(textures, out_dir)
+    prog(1.0, "done")
+    return BuildResult(gsm_path=gsm, xml_path=xmlp, textures=textures, gsm_bytes=size, fits=fits, plan=plan,
+                       src_faces=src_faces, out_faces=sum(len(ft.mesh.faces) for ft in fits),
+                       warnings=warnings, tolerance_used_mm=float(s.tolerance_mm))
