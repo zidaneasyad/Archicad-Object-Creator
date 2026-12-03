@@ -67,17 +67,23 @@ def remove_instance(home: Path, pid: int):
 # ---- folder picker / reveal
 def pick_folder(start: str | None = None) -> str | None:
     """Native folder dialog. -> path, None when cancelled. Raises ApiError 501 where not supported."""
+    env = None
     if sys.platform.startswith("win"):
+        # start folder goes in via an env var, never into the script text: PowerShell also treats the typographic
+        # quotes U+2018..U+201B as string delimiters, so quoting it inline is injectable
         ps = ("Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-              + (f"$d.SelectedPath = '{start}'; " if start and "'" not in start else "")
-              + "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }")
+              "if ($env:OC_PICK_START) { $d.SelectedPath = $env:OC_PICK_START }; "
+              "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }")
         cmd = ["powershell", "-NoProfile", "-STA", "-Command", ps]
+        env = {k: v for k, v in os.environ.items() if k != "OC_PICK_START"}
+        if isinstance(start, str) and start.strip():
+            env["OC_PICK_START"] = start
     elif sys.platform == "darwin":
         cmd = ["osascript", "-e", "POSIX path of (choose folder)"]
     else:
         raise ApiError(501, "not_supported", "folder picker not available on this OS")
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ApiError(501, "not_supported", f"folder picker failed: {e}") from None
     out = r.stdout.strip()
