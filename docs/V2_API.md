@@ -94,7 +94,7 @@ With `FILE`, the second launch first `POST`s a `load` job (path source) to the r
 7. **Headers on every response**: `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`,
    `Cache-Control: no-store` (API; GLB/SVG get `private, max-age=3600` + `ETag`, they are immutable per id),
    and for HTML:
-   `Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:`.
+   `Content-Security-Policy: default-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:`.
    No CDN at runtime (three.js is bundled in `objcreator/web/`, M3).
 8. **Upload paths**: relative paths are normalised; reject absolute paths, drive letters, `..`, NUL, and names longer
    than 255 → `400 bad_path`. Files land only inside the upload folder.

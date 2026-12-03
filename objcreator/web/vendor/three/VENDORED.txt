@@ -1,0 +1,1 @@
+three@0.170.0 (npm), MIT. Vendored: build/three.module.js, examples/jsm {OrbitControls,GLTFLoader,BufferGeometryUtils}. Only change: bare 'three' import rewritten to relative path (CSP forbids inline import maps).

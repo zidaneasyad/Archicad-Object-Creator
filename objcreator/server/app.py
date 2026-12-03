@@ -32,7 +32,7 @@ from .uploads import Uploads
 
 log = logging.getLogger("objcreator.server")
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
-CSP = ("default-src 'self'; img-src 'self' blob: data:; connect-src 'self'; script-src 'self'; "
+CSP = ("default-src 'self'; img-src 'self' blob: data:; connect-src 'self' blob:; script-src 'self'; "
        "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:")
 MAX_JSON = 16 << 20
 mimetypes.add_type("application/javascript", ".js")
