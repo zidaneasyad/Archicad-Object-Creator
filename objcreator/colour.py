@@ -37,6 +37,7 @@ DEFAULT_RGB = (204, 204, 204)
 
 PLACEHOLDER_GREY = (120, 136)      # sRGB 0..255, inclusive, all channels, flat
 NEAR_BLACK = 30                    # sRGB 0..255: every channel below this
+MAX_TEXTURE_SIDE = 1024           # textures are downscaled to this before averaging
 MAX_TEXTURE_SAMPLES = 1_000_000    # pixels sampled per texture (strided, unbiased)
 SUBFOLDERS = ("textures", "Textures", "texture", "tex", "maps", "Maps", "images")
 SOURCES = ("texture", "material", "display", "layer", "vertex", "hint")
@@ -135,7 +136,12 @@ def texture_average(img) -> Optional[np.ndarray]:
     from PIL import Image
     try:
         im = img if isinstance(img, Image.Image) else Image.open(img)
+        if getattr(im, "format", None) == "JPEG" and max(im.size) > MAX_TEXTURE_SIDE:
+            im.draft("RGB", (MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))   # decode at reduced size (cheap)
         im.load()
+        if max(im.size) > MAX_TEXTURE_SIDE:          # averaging needs no detail: shrink big textures first
+            im = im.copy() if isinstance(img, Image.Image) else im
+            im.thumbnail((MAX_TEXTURE_SIDE, MAX_TEXTURE_SIDE))
     except Exception:
         return None
     if im.mode not in ("RGB", "RGBA"):

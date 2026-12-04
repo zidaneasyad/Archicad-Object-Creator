@@ -47,7 +47,10 @@ DEFAULT_UP = {".gltf": "Y", ".glb": "Y", ".fbx": "Y", ".obj": "Y", ".dae": "Y",
 # unit prior for unit-less formats when Settings.unit == "auto"
 UNIT_PRIOR = {".fbx": "cm", ".stl": "mm", ".obj": "m", ".ply": "m", ".off": "m", ".3ds": "m", ".dae": "m"}
 LINEAR_COLOUR_EXT = {".gltf", ".glb", ".fbx"}   # base colours stored linear (glTF spec; FBX via assimp)
-MAX_COMPONENTS = 2000                            # more than this -> keep the geometry as one part
+MAX_COMPONENTS = 2000                            # (kept for callers) old one-part threshold
+MAX_PARTS = 500                                  # hard cap; smaller pieces beyond it join a remainder part
+TINY_ISLAND_FACES = 8                            # median island below this = shattered (scan / triangle soup)
+MAX_INPUT_FACES = 6_000_000                      # above this: friendly "too big" message instead of a crash
 
 
 @dataclass
@@ -85,7 +88,15 @@ def load(path: str, s: Optional[Settings] = None) -> Asset:
         except Exception as e:                    # noqa: BLE001 - any reader failure -> assimp
             log.warning("trimesh failed on %s (%s); trying assimp", p.name, e)
             raw = _load_assimp(p, s)
-    return _finalise(p, raw, s)
+    nf = sum(len(m.faces) for _, m, _ in raw.parts if m is not None)
+    if nf > MAX_INPUT_FACES:
+        raise ValueError(f"{p.name} has {nf:,} triangles, more than Object Creator can handle "
+                         f"({MAX_INPUT_FACES:,}). Decimate it first (e.g. Blender Decimate or Rhino ReduceMesh).")
+    try:
+        return _finalise(p, raw, s)
+    except MemoryError:
+        raise ValueError(f"{p.name} ({nf:,} triangles) needs more memory than this computer has free. "
+                         "Close other programs, or decimate the model first.") from None
 
 
 # ======================================================================= normalisation
@@ -128,12 +139,15 @@ def _rot_x90() -> np.ndarray:
 
 
 def _components(m: trimesh.Trimesh) -> list:
-    """Face-index arrays of connected components.
+    """Face-index arrays of the parts to make from one mesh.
 
-    First choice = the mesh's own vertex-index connectivity (what prototype/hybrid.py used: after trimesh's
-    UV-aware vertex merge this splits textured meshes into UV islands, e.g. lounge chair -> 66 parts).
-    If that shatters the mesh (avg < 8 faces per piece: flat-shaded / triangle soup), fall back to
-    connectivity by vertex POSITION (physical pieces). Too many pieces either way -> one part."""
+    First choice = the mesh's own vertex-index connectivity (after trimesh's UV-aware vertex merge this
+    splits textured meshes into UV islands, e.g. lounge chair -> 66 parts). The decision is made on the
+    face counts alone, before any submesh is built. If the islands are shattered (median < 8 faces, avg
+    < 8, or more than MAX_PARTS: photogrammetry scans, flat-shaded soup) use connectivity by vertex
+    POSITION instead (physical pieces; per-face UVs stay valid because the split runs on the original
+    vertices). If still more than MAX_PARTS pieces, the largest MAX_PARTS - 1 are kept and the rest are
+    merged into one remainder group."""
     nf = len(m.faces)
     if nf == 0:
         return []
@@ -143,15 +157,34 @@ def _components(m: trimesh.Trimesh) -> list:
         return labels, (int(labels.max()) + 1 if len(labels) else 0)
 
     labels, n = groups(m.face_adjacency)
-    if n > MAX_COMPONENTS or n > max(1, nf // 8):
-        welded = trimesh.Trimesh(m.vertices.copy(), m.faces.copy(), process=False)
-        welded.merge_vertices(merge_tex=True, merge_norm=True)
-        labels, n = groups(welded.face_adjacency)
-    if n <= 1 or n > MAX_COMPONENTS:
+    if n > 1:
+        counts = np.bincount(labels, minlength=n)
+        if n > MAX_PARTS or n > max(1, nf // 8) or float(np.median(counts)) < TINY_ISLAND_FACES:
+            welded = trimesh.Trimesh(m.vertices.copy(), m.faces.copy(), process=False)
+            welded.merge_vertices(merge_tex=True, merge_norm=True)
+            labels, n = groups(welded.face_adjacency)
+            del welded
+    if n <= 1:
         return [np.arange(nf)]
+    if n > MAX_PARTS:                              # keep the biggest pieces, merge the crumbs
+        counts = np.bincount(labels, minlength=n)
+        keep = np.argsort(-counts, kind="stable")[:MAX_PARTS - 1]
+        remap = np.full(n, MAX_PARTS - 1, dtype=np.int64)
+        remap[keep] = np.arange(len(keep))
+        labels, n = remap[labels], MAX_PARTS
     order = np.argsort(labels, kind="stable")
     cuts = np.flatnonzero(np.diff(labels[order])) + 1
     return [np.sort(g) for g in np.split(order, cuts)]
+
+
+def _strip_heavy_visual(m: trimesh.Trimesh) -> None:
+    """Drop the decoded texture image (material) from a mesh before it is split. trimesh's submesh()
+    deep-copies the material per piece, e.g. a 4096 px jpg = 48 MB x 900 pieces -> out of memory. The
+    texture is already tracked as a file path on the MaterialSpec; parts only need the UVs."""
+    vis = m.visual
+    if isinstance(vis, trimesh.visual.TextureVisuals) and getattr(vis, "material", None) is not None:
+        uv = getattr(vis, "uv", None)
+        m.visual = trimesh.visual.TextureVisuals(uv=None if uv is None else np.asarray(uv).copy())
 
 
 def _uv_of(m: trimesh.Trimesh) -> Optional[np.ndarray]:
@@ -217,6 +250,8 @@ def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
     for name, m, key in meshes:
         m.apply_transform(M)                         # positive det: no winding change
         groups = _components(m) if raw.split else [np.arange(len(m.faces))]
+        if len(groups) > 1:
+            _strip_heavy_visual(m)
         for gi, faces in enumerate(groups):
             sub = m if len(groups) == 1 else m.submesh([faces], append=True, only_watertight=False)
             if len(sub.faces) == 0:

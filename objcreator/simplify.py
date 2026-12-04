@@ -591,12 +591,39 @@ def _fit_levels(args):
     return out
 
 
+def _free_ram_bytes() -> int:
+    """Available physical memory in bytes (0 if unknown)."""
+    import os, sys
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("len", ctypes.c_ulong), ("load", ctypes.c_ulong)] +                            [(k, ctypes.c_ulonglong) for k in ("tot", "avail", "tpf", "apf", "tv", "av", "aev")]
+            st = MS(); st.len = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+            return int(st.avail)
+        return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    except Exception:                              # noqa: BLE001
+        return 0
+
+
+def _ram_workers(nfaces: int) -> int:
+    """How many fitting processes fit in free RAM: each worker starts a Python (~250 MB) and copies its
+    meshes (~2 KB per face while fitting, generous). Unknown RAM -> no limit from here."""
+    free = _free_ram_bytes()
+    if free <= 0:
+        return 99
+    per = 250 * 2**20 + int(nfaces) * 2048
+    return max(1, int(free * 0.7) // per)
+
+
 def _run_pool(items, ulist, tols, nfaces, cancel, report):
     """tols: one list for every part, or a dict {uniq index: list} (per-part clamped tolerances)."""
     import os
     jobs = [(items[i][0], items[i][1], tols[i] if isinstance(tols, dict) else tols) for i in ulist]
     res, n = {}, len(jobs)
-    workers = min(os.cpu_count() or 1, 3, n)
+    workers = min(os.cpu_count() or 1, 3, n, _ram_workers(nfaces))
     if workers <= 1 or nfaces < POOL_MIN_FACES:
         for k, (i, job) in enumerate(zip(ulist, jobs)):
             _check(cancel)
