@@ -1,7 +1,15 @@
 # Object Creator v2 — engine ↔ browser API (milestone M1)
 
-Status: spec, v2 branch, 2026-12-03. API version **1.0** (`/api/v1`).
+Status: spec, v2 branch. First issue 2026-12-03 (API **1.0**); revision 2026-12-07 (API **1.1**, `/api/v1`).
 Implements: `docs/V2_PLAN.md` M1. Consumers: M2 (server, `objcreator/server/`), M3 (web UI, `objcreator/web/`), M4 (as-is path).
+
+Revision 2026-12-07 (this file is the contract; where M2–M4 code and this text disagree, §18 lists it):
+
+- new setting `use_fill` (bool, default `false`) for the 2D fill (§4.3, §4.4) → API minor bump to `1.1` (§12);
+- "open a local path" made an explicit endpoint-level flow, large-file (200 MB+) upload rules spelled out (§6.2);
+- the brief's job list "load / fit / asis / plan / build / save / send" mapped onto kinds + `mode` (§6.3, D4);
+- as-is build now `build.build_asis` (M4 landed), G1/G2/G8 closed (§16); module layout incl. `objcreator/web/` (§14.2);
+- decision log (§17), spec ↔ code drift list (§18).
 
 Hard rules carried in from the plan and `CONTRACT.md`:
 
@@ -120,11 +128,12 @@ modes, invalidates`. It is generated from `model.Settings` (`dataclasses.fields`
 | API `mode` | Engine `Settings` | Fit call | Build call | Budget |
 |---|---|---|---|---|
 | `optimise` (default) | `mode="hybrid", multi_lod=True` | `simplify.fit_lods` | `build.build` → `build_lods` | `budget_mb` is a hard target: Detailed decimated to fit, warnings |
-| `asis` | `mode="faithful", multi_lod=False, keep_textures=True` | `simplify.fit_parts_ex` (faithful branch: cleanup only — weld, degenerate faces, parts < `min_part_mm`, enclosed parts) | `build.build` (legacy single-level path) | never shrinks; `budget_mb` is only the **warning threshold**; warning text from engine: "over 2 MB: switch to hybrid or raise tolerance" |
+| `asis` | `mode="faithful", multi_lod=False, keep_textures=True` | `simplify.fit_parts_ex` (faithful branch: cleanup only — weld, degenerate faces, parts < `min_part_mm`, enclosed parts) | `build.build_asis(asset, s, progress, cancel, fits=, plan=)` (M4) | never shrinks; `budget_mb` is only the **warning threshold** |
 
-`asis` today (engine unchanged) produces a one-level `.gsm` whose `iDetLevel3D` is "1 Detailed / 2 Block" with a full
-baked plan. M4 refines it (fixed/hidden `iDetLevel3D`, friendlier warning, reuse of fit + plan in the build — §16).
-In the UI, "Convert (as-is)" and "Optimise (LOD)" are the two tabs.
+`asis` produces a one-level `.gsm` with `iDetLevel3D` fixed and hidden, textures (PGON{2} frames) and the full baked
+plan; it reuses the fit and plan passed in (no refit, no re-bake). If `build_asis` is missing (an older engine), the
+adapter falls back to the legacy `build.build` single-level path. In the UI, "Convert (as-is)" and
+"Optimise (LOD)" are the two tabs.
 
 ### 4.3 Fields
 
@@ -156,7 +165,8 @@ In the UI, "Convert (as-is)" and "Optimise (LOD)" are the two tabs.
 | `hotspot_bbox` | `hotspot_bbox` | bool | `true` | both | build |
 | `smooth_edges_3d` | `smooth_edges_3d` | bool | `true` | both | build |
 | `show_edges_3d` | `show_edges_3d` | bool | `false` | both | build |
-| `fill_type`, `fill_pen`, `fill_bg_pen` | same | int ≥ 0 (attribute indices) | `1, 1, 0` | both | build |
+| `use_fill` (API 1.1) | `use_fill` | bool | **`false`** | both | build |
+| `fill_type`, `fill_pen`, `fill_bg_pen` | same | int ≥ 0 (attribute indices); only used when `use_fill` | `1, 1, 0` | both | build |
 | `overhead_ltype`, `overhead_pen` | same | int ≥ 1 | `2, 1` | both | build |
 | `cut_height_m` | `cut_height_m` | 0 … 10 | `1.0` | both | build |
 
@@ -168,6 +178,24 @@ factor, plan quality, plan display, show projection, 4 checkboxes, material colo
 Fingerprints (server, for reuse): `load_key` = source + load fields; `fit_key` = `load_key` + mode + fit fields;
 `plan_key` = `load_key` + plan fields + `min_part_mm`. A build reuses a fit/plan only when its key matches
 (this is the Qt `_reusable` rule, made explicit).
+
+### 4.4 `use_fill` (2D fill on/off, API 1.1)
+
+Being added to `model.Settings` on `main` (2026-12-07); reaches v2 by merge. Contract, whatever the engine detail:
+
+- `false` (default): the `.gsm` plan symbol draws outline + inner lines only, no fill polygon. `true`: the plan also
+  draws the fill region (`Plan2D.fills`, even-odd) with `fill_type` / `fill_pen` / `fill_bg_pen` — the v1/1.0 behaviour.
+  Note the **default changes** from 1.0 (which always filled) to no fill.
+- `Plan2D.fills` is always computed by `plan2d.bake_plan` (cheap, part of the outline pass), so `use_fill` invalidates
+  `build` only, never `plan`, and is **not** part of `plan_key`. The plan JSON/SVG always carry the fills (§9).
+- Preview = output: the SVG plan view and the 3D Top overlay show `g.oc-fill` iff `use_fill` (the "Fill" toggle in the
+  plan toolbar starts at the setting's value and changing it edits the setting). The fill-attribute fields are shown
+  disabled while `use_fill` is false.
+- Adapter rule (`server/settings.py:to_engine`): pass `use_fill` to `Settings(...)` only if the field exists
+  (`"use_fill" in {f.name for f in dataclasses.fields(Settings)}`). Until main is merged into v2 the engine ignores it
+  and always fills; the schema still lists it. After the merge the check is a no-op. Engine modules stay unedited by v2.
+- Whether the engine bakes it as a build-time switch or as a GDL parameter (e.g. `bUseFill`, user-switchable in
+  Archicad) is an engine choice; the API is the same in both cases.
 
 ---
 
@@ -240,8 +268,36 @@ DELETE /api/v1/uploads/{upload_id}           -> 204
 
 - Client sends every dropped file (folder drops keep `webkitRelativePath`), then starts a `load` job naming `main`.
 - `main_candidates` = files whose extension is in `loaders.SUPPORTED`, largest first; the UI picks if > 1.
-- Streamed to disk in 1 MiB chunks; over `--max-upload-mb` → `413 too_large`. Unsupported main → `415 unsupported_file`.
-- Progress of the upload itself is client-side (`fetch` + byte counts; or `XMLHttpRequest.upload.onprogress`).
+- Unsupported main → `415 unsupported_file`.
+- Progress of the upload itself is client-side (`XMLHttpRequest.upload.onprogress`; `fetch` has no upload progress).
+
+**Large files (200 MB+ photogrammetry scans, big .ifc/.3dm)**:
+
+- Never held in memory on either side. Browser: the body is the `File` object itself (the browser streams it from
+  disk); no `FileReader`, no `arrayBuffer()`. Server: `Content-Length` is required and checked against
+  `--max-upload-mb` (default **2048**) **before** any byte is read → `413 too_large`; then the body is copied from
+  `rfile` to the destination file in 1 MiB chunks. A short body (client aborted) deletes the partial file →
+  `400 bad_request`. No `Content-Length` (e.g. `Transfer-Encoding: chunked`) → `411 length_required`.
+- One file per request, files sent sequentially (one TCP stream saturates loopback; parallel PUTs only add disk seeks).
+- Uploads land in the workdir on the temp drive; if free space < `Content-Length` + 10 % → `507 insufficient_storage`
+  (`retryable:false`, message says to use "Open local path" instead).
+- For anything already on the local disk the **local-path flow below is preferred**: no copy, no doubled disk use,
+  no upload time. The UI uses it whenever it knows a path (CLI `FILE`, Tapir launcher, pasted path, OS picker).
+
+### 6.2b Open a local path (localhost only, so allowed)
+
+```
+POST /api/v1/os/pick-file   {start?}            -> {"path":"D:\\scans\\chair.obj"} | 204 cancelled | 501 not_supported
+POST /api/v1/jobs           {kind:"load", source:{path:"D:\\scans\\chair.obj"}, settings, follow:["fit","plan"]}
+```
+
+- `source.path` is read **in place**: absolute path on the server machine (= the user's machine), no copy into the
+  workdir. Companion files (`.mtl`, `.bin`, textures) resolve relative to it exactly as when the engine is run from the
+  CLI. Missing file → job error `load_failed` (`FileNotFoundError`); unsupported extension → `415` at submit time.
+- `pick-file` uses the same native dialogs as `pick-folder` (§6.9) with a filter built from `loaders.SUPPORTED`; on
+  `501` the UI shows a text field for a pasted path. The browser's own `<input type=file>` cannot reveal paths, which is
+  why this goes through the server.
+- Security: only a token holder can call it (§3.9), and it only ever **reads**.
 
 ### 6.3 Jobs
 
@@ -267,13 +323,18 @@ Job bodies and results:
 
 | kind | Body | `result` |
 |---|---|---|
-| `load` | `{source: {upload_id, main} \| {path}, settings, follow?: ["fit","plan"]}` | Asset summary (§6.4) |
+| `load` | `{source: {upload_id, main} \| {path}, settings, follow?: ["fit","plan"]}` (`path` = §6.2b) | Asset summary (§6.4) |
 | `fit` | `{asset_id, settings}` | Fit summary (§6.5) |
 | `plan` | `{asset_id, settings}` | Plan summary (§6.6) |
 | `build` | `{asset_id, settings, fit_id?, plan_id?}` | Build summary (§6.7) |
 | `save` | `{build_id, folder?, overwrite?: false, include_xml?: false}` | `{folder, files:[…], overwritten:[…]}` |
 | `send` | `{asset_id, settings, build_id?}` | `{build: Build summary, embed: {ok, name, gsm_name, folder:"ObjectCreator", files, reported_error}}` |
 
+- **Brief job names → API**: "fit (optimise LOD)" = `kind:"fit"` with `settings.mode:"optimise"`;
+  "asis (convert as-is)" = `kind:"fit"` / `"build"` / `"send"` with `settings.mode:"asis"`. There is no `asis` kind:
+  the stages (fit → plan → build → save/send), ids, reuse keys, events and cancel rules are identical for both modes;
+  only the engine function per stage differs (§4.2, decision D4). A server receiving `kind:"asis"` answers
+  `400 bad_request` with `detail.hint = "use kind fit/build with settings.mode=asis"`.
 - `follow` enqueues the listed jobs with the same settings when the load is done (the Qt window did load → fit →
   plan the same way). Their ids arrive as `job` events with `parent: <load job_id>`.
 - `build` with `fit_id`/`plan_id` reuses them only if their keys match the settings (§4.3); otherwise it fits/bakes
@@ -507,7 +568,8 @@ Built by `server/plan_out.py` from `model.Plan2D` (`bake_plan` output). Plan coo
 - `viewBox` in **millimetres** with y flipped once: `<g transform="scale(1,-1)">` around the content, so the SVG
   shows plan view (Y up) like Archicad.
 - Groups and classes the UI styles with CSS (light/dark themes, no colours hard-coded except defaults):
-  `g.oc-fill` (one `path`, `fill-rule="evenodd"`, from `Plan2D.fills`), `g.oc-inner` (`Plan2D.inner`, closed per
+  `g.oc-fill` (one `path`, `fill-rule="evenodd"`, from `Plan2D.fills`; always present, shown by the UI iff
+  `use_fill`, §4.4), `g.oc-inner` (`Plan2D.inner`, closed per
   `Plan2D.is_closed(i)`, `data-z` = `inner_z[i]` in m), `g.oc-outline` (`Plan2D.outline` loops), `g.oc-dims`
   (bounding-box width/depth dimension lines + text in mm), `g.oc-origin` (cross at 0,0).
 - All strokes `vector-effect="non-scaling-stroke"`; outline heavier than inner (cont pen vs inner pen in v1).
@@ -542,8 +604,10 @@ Existing file and `overwrite:false` → job fails with `409 exists`, `error.deta
 
 ### 10.2 Download .zip
 
-`GET /builds/{id}/download.zip`, streamed with `zipfile` (deflate for xml, stored for images/gsm). Works in every
-browser through a normal link; it is the path when the user prefers the browser's download folder.
+`GET /builds/{id}/download.zip`: `zipfile` writes a temp file in the workdir (deflate for xml, stored for images/gsm),
+which is then sent with `Content-Length` (so the browser shows a real progress bar) and deleted. Works in every
+browser through a normal link; it is the path when the user prefers the browser's download folder. Available
+with or without Archicad running (only the converter is needed, for the build itself).
 
 ### 10.3 Send to Archicad
 
@@ -578,8 +642,10 @@ HTTP errors and failed jobs share one shape:
 | 404 | `not_found` | unknown id/route |
 | 409 | `busy` (asset locked), `exists` (save), `archicad_not_connected` | state conflicts |
 | 410 | `evicted` | asset/fit/plan/build dropped from memory |
+| 411 | `length_required` | upload without `Content-Length` |
 | 412 | `converter_missing` | no LP_XMLConverter |
 | 413 | `too_large` | upload limit |
+| 507 | `insufficient_storage` | upload larger than free space in the workdir |
 | 415 | `unsupported_file` | extension not in `loaders.SUPPORTED` (engine raises `ValueError`) |
 | 421 | `forbidden_host` | Host check |
 | 500 | `internal` | bug in the server |
@@ -601,7 +667,12 @@ Warnings are never errors: they come as `warnings: [str]` on fit/build results, 
 - Breaking changes → `/api/v2`, served side by side for one release.
 - The web UI is shipped inside the same package, so client/server mismatches only happen with a stale tab across an
   update: the UI compares `hello.api` major and `instance_id` and reloads/resets.
-- App version: `objcreator.__version__` (currently `"0.1.0"`, out of sync with tag `v1.0.1`; M2 should set `2.0.0.dev0`).
+- App version: `objcreator.__version__` = `"2.0.0.dev0"` on v2 (set in M2).
+- History: `1.0` (2026-12-03) first issue. `1.1` (2026-12-07) additive: setting `use_fill`, `POST /os/pick-file`,
+  errors `411 length_required` / `507 insufficient_storage`. A 1.0 client keeps working against a 1.1 server
+  (it omits `use_fill` and gets the default). Note for users, not for clients: the **default plan output** changes
+  (no fill unless `use_fill`), see §4.4.
+- `server/__init__.py:API_VERSION` is the single source for `X-OC-Api`, `version.api` and `hello.api`.
 
 ---
 
@@ -643,7 +714,9 @@ build_id, folder}` (or the zip link).
 | `GET /fits/{id}/lod/{n}.glb` | `model.LodFits.level(n)` / `list[Fit]`; `Fit.mesh`, `Fit.data["uv"]`, `Fit.data["deviation_mm"]` | `glb.py:fits_glb(fits, materials, mids, deviation, heat_max)` |
 | job `plan` | `objcreator/plan2d.py:bake_plan(asset, s, progress, cancel) -> Plan2D` | `jobs.py:run_plan()`, `plan_out.py:plan_json()`, `plan_out.py:plan_svg()` |
 | job `build` (optimise) | `objcreator/build.py:build(asset, s, progress, cancel, lods=, plan=)` → `build_lods` | `jobs.py:run_build()` (reuse check by keys) |
-| job `build` (asis) | `objcreator/build.py:build(asset, s_faithful, progress, cancel)` (legacy single-level; refits + rebakes until M4) | `jobs.py:run_build()` |
+| job `build` (asis) | `objcreator/build.py:build_asis(asset, s_faithful, progress, cancel, fits=, plan=)` (M4; fallback `build.build` legacy single-level) | `jobs.py:_make_build()` |
+| setting `use_fill` | `objcreator/model.py:Settings.use_fill` (from main), read by `objcreator/gdl.py` 2D script | `settings.py:to_engine()` (guarded by field check, §4.4) |
+| `POST /os/pick-file` | – (filter from `objcreator/loaders.py:SUPPORTED`) | `osutil.py:pick_file()` |
 | converter status, `converter_missing` | `objcreator/build.py:find_converter()` (env `OC_LPXML`) | `archicad_status.py` |
 | job `save` | `objcreator/archicad.py:next_version_name(name, existing)` for the conflict hint; files from `model.BuildResult.gsm_path/.xml_path/.textures` | `output.py:save(result, folder, overwrite, include_xml)` |
 | `GET /builds/{id}/download.zip` | `model.BuildResult` | `output.py:zip_stream(result)` |
@@ -653,22 +726,45 @@ build_id, folder}` (or the zip link).
 | `xml_only` build (optional) | `objcreator/gdl.py:library_xml(asset, fits, plan, s, textures)`, `objcreator/gdl.py:textured_materials` | `output.py:xml_only()` |
 | **never exposed** | `objcreator/archicad.py:ArchicadLink.place` | – |
 
-### 14.2 New files (M2)
+### 14.2 Module layout
+
+Server (M2, Python stdlib + the engine's own deps; no new wheels):
 
 ```
-objcreator/server/__init__.py
-objcreator/server/app.py            ThreadingHTTPServer, router, auth (token/cookie/Host/Origin), static files, CLI main()
-objcreator/server/events.py         event bus, SSE writer, ring buffer, ping, idle-exit counter
-objcreator/server/jobs.py           CancelFlag, engine lane (1 thread), supersede rules, run_load/fit/plan/build/send/save
-objcreator/server/state.py          assets/fits/plans/builds registry, mids + aliases, retention, workdir
-objcreator/server/settings.py       schema, JSON -> Settings (modes), validation, fingerprints
-objcreator/server/uploads.py        upload folders, streamed PUT, path sanitising
-objcreator/server/glb.py            asset_glb, fits_glb (trimesh Scene -> GLB, textures, _deviation_mm)
-objcreator/server/plan_out.py       Plan2D -> JSON, SVG
-objcreator/server/output.py         save to folder, zip stream, xml_only
-objcreator/server/archicad_status.py probe thread, converter check, status cache
-objcreator/server/osutil.py         pick-folder, reveal, single-instance file, prefs
+objcreator/server/__init__.py        API_VERSION, APP_VERSION
+objcreator/server/app.py             ThreadingHTTPServer, @route regex router, auth (token/cookie/Host/Origin),
+                                     security headers, static files from objcreator/web/, SSE handler, CLI main()
+objcreator/server/errors.py          ApiError(status, code, message, detail, retryable) -> §11 JSON
+objcreator/server/events.py          event bus, SSE frames, ring buffer (500), 15 s ping, idle-exit counter
+objcreator/server/jobs.py            CancelFlag, engine lane (1 thread), supersede rules, _do_load/fit/plan/build/send/save
+objcreator/server/state.py           assets/fits/plans/builds registry, mids + aliases, retention (3 assets), workdir
+objcreator/server/settings.py        schema, normalise, JSON -> model.Settings (modes, use_fill guard), fingerprints
+objcreator/server/uploads.py         upload folders, chunked raw PUT to disk, path sanitising, 1 h sweep
+objcreator/server/glb.py             asset_glb, fits_glb (trimesh Scene -> GLB, textures, _deviation_mm, heat COLOR_0)
+objcreator/server/plan_out.py        Plan2D -> JSON, SVG
+objcreator/server/output.py          save to folder (+ version-name hint), zip to temp file, (xml_only: not yet)
+objcreator/server/archicad_status.py probe thread, converter check, status cache, `archicad` events
+objcreator/server/osutil.py          pick-folder, pick-file, reveal, single-instance server.json, prefs.json
 ```
+
+Web UI (M3, static, bundled offline, ES modules, no build step, no CDN):
+
+```
+objcreator/web/index.html            shell: header + status chip, mode tabs, viewport, plan pane, settings, actions
+objcreator/web/css/app.css           light/dark themes via CSS variables
+objcreator/web/js/api.js             fetch wrapper (§11 errors -> exceptions), EventSource + resync, XHR upload progress
+objcreator/web/js/app.js             state machine: flows of §13, job tracking, buttons enabled/disabled with reason
+objcreator/web/js/viewer.js          three.js viewport: GLTFLoader, orbit, Top/Front/Side/Iso ortho, linked original vs
+                                     optimised, LOD selector, deviation heat from _deviation_mm, plan overlay
+objcreator/web/js/plan.js            SVG plan view: fill/inner/outline toggles, adaptive grid, scale bar, dims
+objcreator/web/js/settingsui.js      form generated from GET /settings/schema (groups, modes, invalidates)
+objcreator/web/vendor/three/         three.module.js + addons (OrbitControls, GLTFLoader, BufferGeometryUtils),
+                                     LICENSE, VENDORED.txt (version + source)
+```
+
+Rule: the server only **wraps** the engine. `loaders, colour, simplify, plan2d, gdl, build, archicad, model` are not
+edited for v2; engine features (as `build_asis`, `use_fill`) arrive through the engine's own milestones / merges from
+`main`, and the adapter feature-detects them.
 
 Other v2 touch points (not engine): `objcreator/__main__.py` → start server instead of `objcreator.ui`;
 `objcreator/selftest.py` → drop the PySide6/pyvista block, add a server smoke test (start on port 0, load the
@@ -708,16 +804,52 @@ Remaining heavy deps: `scipy`, `numpy`, `trimesh`, `shapely`, `rhino3dm`, `assim
 
 | # | Item | Effect | Proposal |
 |---|---|---|---|
-| G1 | `build.build` legacy path (asis) ignores `lods=`/`plan=` | asis build refits (cheap: cleanup) and **re-bakes the full plan** (10–30 s on big meshes) | M4: `build.py:build_asis(asset, s, progress, cancel, fits=None, plan=None)`; adapter switches to it, API unchanged |
-| G2 | asis `.gsm` exposes `iDetLevel3D` "1 Detailed / 2 Block"; warning text says "switch to hybrid" | confusing in as-is mode | M4 (plan says: `iDetLevel3D` hidden/fixed, warning only) |
+| G1 | ~~`build.build` legacy path (asis) ignores `lods=`/`plan=`~~ | – | **closed** (M4, `build.build_asis(..., fits=, plan=)`, commit `9a4ec68`) |
+| G2 | ~~asis `.gsm` exposes `iDetLevel3D`; "switch to hybrid" warning~~ | – | **closed** (M4: `iDetLevel3D` fixed + hidden) |
 | G3 | `MaterialSpec.ac_surface` is in the model but `gdl` never writes it | an Archicad-surface picker would do nothing | keep `/archicad/surfaces` reserved; add to gap log; implement in gdl later |
 | G4 | `loaders.load` has no progress or cancel | big .3dm/.ifc loads show one tick and cannot be stopped (thread runs out) | accepted for v2.0; indeterminate bar in UI |
 | G5 | `simplify.merge_duplicate_materials` runs inside each fit and re-indexes materials | material indices unstable | stable `mid` + aliases (§5.4) |
 | G6 | `build._prepare_textures` rewrites `asset.materials` texture refs in place | a later build/send reuses already processed images (handled by engine via `_same_file`) | nothing; mids follow position |
 | G7 | No converter without an installed Archicad 30 | "works without Archicad" means *not running*, not *not installed* | clear `reason` text; optional `xml_only` |
-| G8 | `objcreator/__init__.py:__version__ = "0.1.0"` vs tag `v1.0.1` | wrong version in UI/API | M2 sets `2.0.0.dev0` |
+| G8 | ~~`__version__ = "0.1.0"`~~ | – | **closed** (M2: `2.0.0.dev0`) |
 | G9 | `Settings.plan_mode` unused | – | not exposed |
+| G10 | `Settings.use_fill` exists on `main` only (being added 2026-12-07) | on v2 the setting is accepted but the engine keeps filling | merge `main` → v2; adapter field-check makes it live with no API change (§4.4) |
+| G11 | `loaders.load` reads a 200 MB+ scan fully into RAM (trimesh) | upload streaming keeps the server lean, the engine still needs the RAM | outside the API; engine fix `1999a7b` (OOM on large scans) |
 | R1 | Process pool started from a non-main thread inside a frozen exe | worked under Qt (QThread), expected to work under a plain thread | covered by the M2 selftest in the frozen build (M6) |
 | R2 | Large originals (≥ 300 k faces) → GLB export time and browser memory | first view slow | cache; `scene_warning`; optional `?per_part=0` default already minimises nodes |
 | R3 | Token in `server.json` on disk | another local user process of the same account could read it | same trust boundary as the user's files; file is user-only |
 | R4 | SSE behind antivirus "web shields" that buffer responses (some Windows AV) | progress arrives in bursts | `X-Accel-Buffering: no`, 15 s ping; polling fallback `GET /jobs/{id}` every 1 s if no event for 5 s while a job runs |
+
+---
+
+## 17. Decision log
+
+| # | Date | Decision | Alternatives considered | Why |
+|---|---|---|---|---|
+| D1 | 12-03 | stdlib `ThreadingHTTPServer`, no web framework | FastAPI + uvicorn; aiohttp | 0 MB, no native wheel on the Mac/Windows matrix, thread model = engine model (§15) |
+| D2 | 12-03 | **SSE** (one stream) for progress, plain `POST` for commands | WebSocket; long-poll | Traffic is server → client only; `EventSource` has auto-reconnect and `Last-Event-ID` replay built in; stdlib has no WebSocket server (hand-written handshake + framing, or a dependency); SSE is plain HTTP, so the same auth/Host/Origin checks apply. Cost: one long-lived connection per tab (HTTP/1.1 allows 6 per host; we use 1). |
+| D3 | 12-03 | Random port + per-launch token (query once → HttpOnly SameSite=Strict cookie; header for scripts), bind 127.0.0.1, Host + Origin checks, no CORS | fixed port; no token ("loopback is enough") | Loopback alone does not stop other web pages (CSRF, DNS rebinding) from calling a localhost API; token + Host + Origin does. The query token leaves the address bar via a 303. |
+| D4 | 12-07 | As-is is `settings.mode`, not a job `kind` | separate `asis` kind (as the M1 brief lists it) | Same stages, ids, reuse keys and cancel rules; a kind per mode would double `fit/build/send` and complicate reuse when the user flips tabs. `mode` is part of `fit_key`, so a fit is never reused across modes. |
+| D5 | 12-03 | Raw-body `PUT` per file, streamed to disk; plus `source.path` for local files | multipart `POST`; base64 JSON | No multipart parser in stdlib 3.13 (`cgi` removed); constant memory for 2 GB files; multi-file sources (gltf + bin + textures) keep relative paths. `path` avoids copying at all on localhost. |
+| D6 | 12-03 | GLB with embedded textures; deviation as vertex attribute `_deviation_mm` (+ optional baked `COLOR_0`) | OBJ/MTL; JSON vertex arrays; heat baked only | three.js loads GLB natively; one request per mesh; the raw deviation lets the UI move the heat legend without refetching. |
+| D7 | 12-03 | Plan as SVG (display) **and** JSON (overlay, dims) | SVG only; canvas raster | SVG styles via CSS per theme; JSON gives exact coordinates for the 3D Top overlay and dimensions. |
+| D8 | 12-03 | One engine lane (one heavy job at a time) + the Qt window's supersede rules | job pool | The engine already parallelises inside (`simplify._run_pool`); two jobs only slow each other. |
+| D9 | 12-03 | Save .gsm to folder and Download .zip always offered; Send only when Tapir answers | Send as the only primary action | Plan goal 3. Send = embed only, never place. |
+| D10 | 12-03 | URL-major versioning (`/api/v1`) + minor in `X-OC-Api` / `hello` | header-only; none | UI ships with the server; only stale tabs mismatch, and `hello` lets them reload. |
+| D11 | 12-07 | `use_fill` default `false`, invalidates `build` only; UI Fill toggle = the setting; adapter feature-detects the engine field | invalidate `plan`; fill as a UI-only view option | Fills are always baked (cheap), so toggling must not re-bake; preview must equal output. |
+
+## 18. Spec ↔ code status (v2 @ `1999a7b`, 2026-12-07)
+
+Checked against `objcreator/server/` and `objcreator/web/`. *todo* = added by this revision, not yet in code
+(small follow-up, standard tier):
+
+| Item | Status |
+|---|---|
+| Routes §6.1–6.9, SSE §7, auth §3, 1.0 settings fields, mids, supersede, `build_asis` reuse | implemented |
+| `use_fill`: entry in `server/settings.py:_FIELDS` (group `object`, `invalidates:["build"]`), guarded pass-through in `to_engine`, UI Fill toggle bound to it, fill-attribute fields disabled when false | *todo* |
+| `API_VERSION = "1.1"` in `server/__init__.py` | *todo* (with `use_fill`) |
+| `POST /api/v1/os/pick-file` (`osutil.pick_file`) + UI "Open local path…" (picker or pasted path) | *todo* |
+| `411` code `length_required` (today `411` with code `bad_request`); `507 insufficient_storage` via `shutil.disk_usage` before writing | *todo* |
+| `kind:"asis"` → `400` with `detail.hint` | *todo* (today generic `400 bad_request`) |
+| Upload progress via `XMLHttpRequest`, zip via temp file + `Content-Length` | implemented (spec text updated to match code) |
+| `xml_only` build (§10.4) | not implemented (optional) |
