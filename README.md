@@ -74,7 +74,7 @@ python -m objcreator             # optional: python -m objcreator path/to/file.g
 1. Start **Object Creator**. It opens in your browser; the chip at the top shows whether Archicad is connected (click it to rescan).
 2. **Open...** (or drag in) a 3D file. Check **Unit / Up axis** if the object looks huge or tiny.
 3. Pick a mode: **Convert as-is** (faithful, no size limit) or **Optimise** (three detail levels, 2 MB budget, deviation view).
-4. Check the 3D view, the 2D plan symbol (no fill by default; tick **Show fill** to add one) and the **Materials** list.
+4. Check the 3D view, the 2D plan symbol (no fill by default; switch on **Show Fill** in the object settings in Archicad) and the **Materials** list.
 5. Set the **Archicad name**, then **Save .gsm...** (default `~/ObjectCreator_out`, always available) or **Send to Archicad**
    (embeds it in the open project's library; it does not place it). Place it with Archicad's **Object tool**.
 

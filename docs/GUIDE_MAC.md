@@ -53,7 +53,7 @@ The launcher made by option A (`~/Applications/Object Creator.app`) opens with a
    - **Convert as-is**: a faithful copy. Nothing is simplified and there is no size limit. Best when you want your model exactly as it is. A very large file only gives a warning.
    - **Optimise**: makes the object light enough for a library part (2 MB limit) with three detail levels (Detailed, Medium, Simple). Best for objects you will place many times. The deviation view shows where the simplified version differs from the original.
 5. Look at the three views to check the result: 3D, the 2D floor-plan symbol and the materials.
-   The 2D symbol has **no fill** by default (outline and inner lines only). To get a fill, tick **Show fill**, or later in Archicad open the object's settings and switch on **Show Fill** under *2D Representation*.
+   The 2D symbol has **no fill** by default (outline and inner lines only). To get a fill, place the object in Archicad, open the object's settings and switch on **Show Fill** under *2D Representation*.
 
    | 3D, with the deviation view | 2D floor-plan symbol |
    |---|---|
