@@ -453,8 +453,10 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
         return f"  POLY2_B {n}, 2, gs_fill_pen, gs_back_pen, " + ", ".join(body)
 
     cond = "iPlanDisplay = 1 OR NOT(bFaithful2D)" if lods is not None else "iPlanDisplay = 1"
-    s2 = [f"IF {cond} THEN", "  PEN gs_cont_pen", "  PROJECT2 3, 270, 2", "ELSE", "  FILL gs_fill_type"]
-    s2 += [fill_region(rg) for rg in (plan.fills or [])]
+    s2 = [f"IF {cond} THEN", "  PEN gs_cont_pen", "  PROJECT2 3, 270, 2", "ELSE",
+          "  IF gs_use_fill THEN", "    FILL gs_fill_type"]
+    s2 += ["  " + fill_region(rg) for rg in (plan.fills or [])]
+    s2 += ["  ENDIF"]
     # inner lines per height band: above gs_cut_h (Show Projection = To Floor Plan Range) they use the overhead style
     inner = list(plan.inner)
     if inner:
@@ -486,6 +488,7 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
         _param("Length", "A", "Width", f(ext[0])), _param("Length", "B", "Depth", f(ext[1])),
         _param("Length", "ZZYZX", "Height", f(ext[2])),
         title("gs_t2d", "2D Representation"),
+        _param("Boolean", "gs_use_fill", "Show Fill", "1" if s.use_fill else "0"),
         _param("FillPattern", "gs_fill_type", "Fill Type", str(int(s.fill_type))),
         _param("PenColor", "gs_fill_pen", "Fill Pen", str(int(s.fill_pen))),
         _param("PenColor", "gs_back_pen", "Fill Background Pen", str(int(s.fill_bg_pen))),

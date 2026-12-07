@@ -325,12 +325,15 @@ class MainWindow(QMainWindow):
         ab.addLayout(r3)
         self.chk_e2d = QCheckBox("Show face edges (2D)")
         self.chk_e2d.setChecked(True)
+        self.chk_fill = QCheckBox("Show fill (2D)")
+        self.chk_fill.setChecked(False)
+        self.chk_fill.setToolTip("Off: plan symbol is outline + inner lines only (no FILL). On: uses the fill attribute.")
         self.chk_hot = QCheckBox("Hotspots on bounding box")
         self.chk_hot.setChecked(True)
         self.chk_smooth = QCheckBox("Smooth edges (3D)")
         self.chk_smooth.setChecked(True)
         self.chk_e3d = QCheckBox("Show face edges (3D)")
-        for c in (self.chk_e2d, self.chk_hot, self.chk_smooth, self.chk_e3d):
+        for c in (self.chk_e2d, self.chk_fill, self.chk_hot, self.chk_smooth, self.chk_e3d):
             c.toggled.connect(self._object_setting_changed)
             ab.addWidget(c)
         for c in (self.cb_pdisp, self.cb_pproj):
@@ -511,7 +514,8 @@ class MainWindow(QMainWindow):
             plan_quality="full" if self.cb_quality.currentIndex() == 0 else "compressed",
             plan_display=2 if self.cb_pdisp.currentIndex() == 0 else 1,
             show_projection=2 if self.cb_pproj.currentIndex() == 0 else 1,
-            show_edges_2d=self.chk_e2d.isChecked(), hotspot_bbox=self.chk_hot.isChecked(),
+            show_edges_2d=self.chk_e2d.isChecked(), use_fill=self.chk_fill.isChecked(),
+            hotspot_bbox=self.chk_hot.isChecked(),
             smooth_edges_3d=self.chk_smooth.isChecked(), show_edges_3d=self.chk_e3d.isChecked(),
             archicad_name=self.archicad_name(),
             title=self.archicad_name(), out_dir=self.out_dir)

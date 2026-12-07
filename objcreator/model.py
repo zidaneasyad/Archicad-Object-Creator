@@ -68,6 +68,7 @@ class Settings:
     plan_res_mm: float = 1.5                   # compressed plan: raster resolution (full picks its own, <= 0.7 mm)
     plan_quality: Literal["compressed", "full"] = "full"   # full = high-res vector hidden-line of the ORIGINAL mesh
     # object settings (GDL params, grouped under Title params like Archicad's own 3D-import object)
+    use_fill: bool = False                     # gs_use_fill: False = no FILL/POLY2_B (outline + inner lines only)
     fill_type: int = 1                         # gs_fill_type (attribute index; 1 = first fill = "Empty Fill")
     fill_pen: int = 1
     fill_bg_pen: int = 0
