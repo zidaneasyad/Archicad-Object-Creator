@@ -1,5 +1,5 @@
 // Object Creator web UI. Talks only to the API in docs/V2_API.md.
-import { get, post, put, patch, fetchBuffer, fetchText, putFile, openEvents, ApiError } from "./api.js";
+import { api, get, post, put, patch, fetchBuffer, fetchText, putFile, openEvents, ApiError } from "./api.js";
 import { SettingsForm } from "./settingsui.js";
 import { Viewport, heatColor, THREE_REVISION } from "./viewer.js";
 import { PlanView } from "./plan.js";
@@ -15,7 +15,7 @@ const S = {
   asset: null, fit: null, plan: null, planJson: null, build: null,
   tab: "3d", panel: "settings", layout: "split", lod: 2, view: "persp", heat: false, wire: false,
   jobs: {}, active: {}, dirty: new Set(), loadingOriginal: false,
-  analysis: null, leanDismissed: new Set(), bigDismissed: new Set(), buildTooBig: null,
+  ignore: new Set(), analysis: null, leanDismissed: new Set(), bigDismissed: new Set(), buildTooBig: null,
 };
 const ASIS_WARN_BYTES = 100 * 1048576;      // objcreator/build.py ASIS_WARN_BYTES
 const hash = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
@@ -149,6 +149,7 @@ function finishWaiter(j) {
 
 function onJob(j) {
   finishWaiter(j);
+  if (S.ignore.has(j.job_id) || (!S.asset && j.kind !== "load" && j.asset_id)) { delete S.active[j.job_id]; renderJob(); return; }   // cleared
   if (j.state === "queued" || j.state === "running") S.active[j.job_id] = j; else delete S.active[j.job_id];
   renderJob();
   if (j.state === "failed" && !waiters[j.job_id] && ["load", "fit", "plan"].includes(j.kind)) { fail(new ApiError(500, { error: j.error })); }
@@ -343,6 +344,7 @@ function renderTitle() {
   }
 }
 function renderAll() {
+  updateClear();
   $("#empty").hidden = !!(S.asset || Object.keys(S.active).length || S.jobs.load);
   renderTitle(); renderMaterials(); renderLod(); renderStats(); renderModeTabs(); renderNotices(); updateActions();
 }
@@ -373,6 +375,7 @@ function busyIf() {
   $("#empty").hidden = !!(S.asset || j || S.jobs.load);
 }
 function renderJob() {
+  updateClear();
   const js = Object.values(S.active), box = $("#jobBox");
   box.hidden = !js.length; if (!js.length) return;
   const j = js.find((x) => x.state === "running") || js[0];
@@ -504,15 +507,58 @@ $("#zipBtn").onclick = async () => {
     msg(`Zip ready: ${b.name}.zip (${kb(b.gsm_bytes)} .gsm)`, "ok");
   } catch (e) { handleBuildError(e); fail(e); }
 };
+const sendDlg = $("#sendDlg");
+const cleanName = (t) => String(t).trim().replace(/[^A-Za-z0-9_-]+/g, "_").replace(/_+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+function askConflict(name, suggestion) {      // -> Promise<{action: "overwrite"|"rename"|"cancel", name?}>
+  return new Promise((resolve) => {
+    $("#sendDlgText").textContent = `'${name}' is already in this project's library.`;
+    const inp = $("#sendNewName"); inp.value = suggestion;
+    let out = { action: "cancel" };
+    const done = (r) => { out = r; sendDlg.close(); };
+    $("#sendCancelBtn").onclick = () => done({ action: "cancel" });
+    $("#sendOverBtn").onclick = () => done({ action: "overwrite" });
+    $("#sendForm").onsubmit = (e) => { e.preventDefault(); const n = cleanName(inp.value); if (n) done({ action: "rename", name: n }); };
+    sendDlg.onclose = () => resolve(out);
+    sendDlg.showModal();
+  });
+}
 $("#sendBtn").onclick = async () => {
   if (!S.asset) return;
   try {
-    msg("Sending to Archicad…");
-    const j = await post("/jobs", { kind: "send", asset_id: S.asset.asset_id, settings: S.settings });
+    const name = S.settings.archicad_name ? cleanName(S.settings.archicad_name) : S.asset.default_name;
+    let settings = S.settings, on_conflict;
+    const info = await get(`/archicad/names?name=${encodeURIComponent(name)}`).catch(() => null);   // check failed: the server bumps _vN itself
+    if (info && info.exists) {
+      const r = await askConflict(name, info.suggestion);
+      if (r.action === "cancel") { msg("Send cancelled.", ""); return; }
+      if (r.action === "overwrite") on_conflict = "overwrite"; else { on_conflict = "rename"; settings = { ...S.settings, archicad_name: r.name }; }
+    }
+    msg(on_conflict === "overwrite" ? "Replacing in Archicad (reloading libraries can take a while)…" : "Sending to Archicad…");
+    const j = await post("/jobs", { kind: "send", asset_id: S.asset.asset_id, settings, on_conflict });
     const done = await waitJob(j.job_id);
     const em = done.result.embed;
-    msg(em.ok ? `Ready in library as ${em.name}. Place it from the Object tool.` : `Embedded as ${em.name}, but Archicad did not confirm it: ${em.reported_error || ""}`, em.ok ? "ok" : "err");
+    msg(em.ok ? (em.replaced ? `Replaced ${em.name} in the library.` : `Ready in library as ${em.name}. Place it from the Object tool.`) : `Embedded as ${em.name}, but Archicad did not confirm it: ${em.reported_error || ""}`, em.ok ? "ok" : "err");
   } catch (e) { handleBuildError(e); fail(e); }
+};
+
+// ------------------------------------------------------------------ clear: back to the first-start state
+function updateClear() { $("#clearBtn").disabled = !(S.asset || S.jobs.load || Object.values(S.active).some((j) => j.kind === "load")); }
+$("#clearBtn").onclick = async () => {
+  const aid = S.asset && S.asset.asset_id, up = S.upload && S.upload.id, ids = Object.keys(S.active);
+  for (const id of ids) S.ignore.add(id);
+  for (const k of Object.values(S.jobs)) if (k) S.ignore.add(k);
+  // local reset first: the UI is empty at once, server cleanup follows
+  S.asset = null; S.fit = null; S.plan = null; S.planJson = null; S.build = null; S.analysis = null; S.buildTooBig = null;
+  S.source = null; S.upload = null; S.fileName = ""; S.bbox = null; S.planStale = false; S.jobs = {}; S.active = {};
+  S.leanDismissed = new Set(); S.bigDismissed = new Set(); S.loadingOriginal = false; S.heat = false;
+  for (const k of Object.keys(waiters)) delete waiters[k];
+  vpA.clear(); vpB.clear(); plan.load(""); busy(null); $("#msg").textContent = ""; $("#legend").hidden = true;
+  $("#tagA").textContent = "Original"; $("#tagB").textContent = "Result"; $("#pathInput").value = "";
+  S.settings.archicad_name = ""; form.set("archicad_name", ""); form.setPlaceholder("");
+  refreshHeat(); renderJob(); renderAll();
+  await Promise.all(ids.map((id) => post(`/jobs/${id}/cancel`).catch(() => {})));
+  if (aid) await api("DELETE", `/assets/${aid}`).catch(() => {});
+  if (up) await api("DELETE", `/uploads/${up}`).catch(() => {});
 };
 
 // ------------------------------------------------------------------ file input and drag-drop

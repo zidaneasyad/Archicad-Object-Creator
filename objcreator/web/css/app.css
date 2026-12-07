@@ -210,3 +210,6 @@ dialog label.check { display: flex; gap: 8px; align-items: center; }
 .notice p.sub { color: var(--muted); font-size: 12.5px; }
 .notice ul { margin: 0 0 8px; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
 .notice .na { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+dialog input[type=text] { width: 100%; box-sizing: border-box; }
+#clearBtn { white-space: nowrap; }
+dialog input[type=text] { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; color: var(--ink); }

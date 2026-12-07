@@ -138,16 +138,36 @@ class ArchicadLink:
     def _stems(self) -> list[str]:
         return [Path(n).stem if n.lower().endswith(".gsm") else n for n in self.list_library_parts()]
 
-    def embed(self, result: BuildResult, name: Optional[str] = None) -> dict:
+    def name_info(self, name: str) -> dict:
+        """-> {exists, suggestion}: is `name` already a library part of the open project, and the
+        next free 'Name_vN' (base name without a trailing _vN)."""
+        existing = self._stems()
+        exists = any(name.lower() == e.lower() for e in existing)
+        m = re.match(r"^(.*?)_v\d+$", name)
+        return {"name": name, "exists": exists,
+                "suggestion": next_version_name(m.group(1) if m else name, existing + [m.group(0) if m else name + "_v1"])}
+
+    def _guid_of(self, stem: str) -> Optional[str]:
+        r = self.call("GetAvailableLibraryParts", {})
+        for p in r.get("libraryParts", []):
+            if str(p.get("fileName", "")).lower() == stem.lower() + ".gsm":
+                return p.get("guid")
+        return None
+
+    def embed(self, result: BuildResult, name: Optional[str] = None, overwrite: bool = False) -> dict:
         """Copy gsm (+textures, renamed to TextureRef.name) into embedded folder ObjectCreator.
-        `name` = explicit library part name (default: gsm file stem). Never overwrites; name bumped if taken.
+        `name` = explicit library part name (default: gsm file stem). overwrite=False: never overwrites, name
+        bumped if taken. overwrite=True: replace the existing part (CopyFilesIntoEmbeddedLibrary
+        overwriteIfExists, then ReloadLibraries; the replaced part gets a new MainGUID, checked -> 'replaced').
         Truth = library listing afterwards."""
         gsm = Path(result.gsm_path)
         if not gsm.is_file():
             raise TapirError(f"gsm not found: {gsm}")
         stem = name or gsm.stem
         existing = self._stems()
-        if any(stem.lower() == e.lower() for e in existing):
+        taken = any(stem.lower() == e.lower() for e in existing)
+        old_guid = self._guid_of(stem) if (taken and overwrite) else None
+        if taken and not overwrite:
             m = re.match(r"^(.*?)_v\d+$", stem)
             stem = next_version_name(m.group(1) if m else stem, existing + [stem])
         gsm_name = stem + ".gsm"
@@ -166,16 +186,24 @@ class ArchicadLink:
                     files.append({"path": str(dst)})
             try:
                 self.call("CopyFilesIntoEmbeddedLibrary",
-                          {"files": files, "targetFolder": TARGET_FOLDER, "overwriteIfExists": False})
+                          {"files": files, "targetFolder": TARGET_FOLDER,
+                           "overwriteIfExists": bool(overwrite and taken)})
             except Exception as e:  # error reports unreliable: verify by listing
                 err = str(e)
-        try:
-            self.call("ReloadLibraries")
+        try:                                           # a reload of a big library can take > 30 s
+            self._post(self.port, "ReloadLibraries", None, 180.0)
         except Exception:
             pass
         ok = stem.lower() in [s.lower() for s in self._stems()]
-        return {"ok": ok, "name": stem, "gsm_name": gsm_name, "folder": TARGET_FOLDER,
-                "files": [Path(f["path"]).name for f in files], "reported_error": err}
+        out = {"ok": ok, "name": stem, "gsm_name": gsm_name, "folder": TARGET_FOLDER,
+               "files": [Path(f["path"]).name for f in files], "reported_error": err}
+        if overwrite and taken:
+            new_guid = self._guid_of(stem) if ok else None
+            out["replaced"] = bool(old_guid and new_guid and old_guid != new_guid)
+            out["ok"] = ok and out["replaced"]
+            if ok and not out["replaced"] and not err:
+                out["reported_error"] = "Archicad kept the old part (library part GUID unchanged after overwrite)."
+        return out
 
     def place(self, gsm_name: str, x: float = 0.0, y: float = 0.0, z: float = 0.0,
               parameters: Optional[dict] = None) -> dict:

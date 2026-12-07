@@ -18,6 +18,7 @@
     <button role="tab" data-mode="optimise" title="Three levels of detail inside a size budget">Optimise (LOD)</button>
   </div>
   <div class="file-title" id="fileTitle"></div>
+  <button id="clearBtn" type="button" title="Close this model and return to the start screen" disabled>Clear</button>
   <div class="spacer"></div>
   <button class="chip" id="acChip" type="button"><span class="dot"></span><span id="acChipText">Archicad: checking</span></button>
   <button class="icon-btn" id="themeBtn" type="button" title="Switch light / dark" aria-label="Switch light or dark theme">
@@ -132,6 +133,20 @@
       <button type="button" id="saveAs" hidden></button>
       <button type="button" id="saveOver" hidden>Overwrite</button>
       <button class="primary" type="submit" id="saveGo">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="sendDlg">
+  <form method="dialog" id="sendForm">
+    <h2>Name already in the library</h2>
+    <div class="dlg-note" id="sendDlgText"></div>
+    <label for="sendNewName">Rename to</label>
+    <input id="sendNewName" type="text" spellcheck="false">
+    <div class="dlg-actions">
+      <button type="button" id="sendCancelBtn">Cancel</button>
+      <button type="button" id="sendOverBtn">Overwrite</button>
+      <button class="primary" type="submit" id="sendRenameBtn">Rename</button>
     </div>
   </form>
 </dialog>

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 from objcreator import __version__, loaders
 from . import API_VERSION, APP_VERSION, glb, output, osutil, plan_out, settings as S
+from objcreator.archicad import ArchicadLink, TapirError
 from .archicad_status import ArchicadStatus
 from .errors import ApiError, not_found
 from .events import EventBus, now_iso
@@ -521,6 +522,20 @@ def r_ac_probe(h, m, q):
 @route("GET", "/api/v1/archicad/surfaces")
 def r_ac_surf(h, m, q):
     h.send_json(200, {"surfaces": [], "reserved": True})       # reserved (spec gap G3)
+
+
+@route("GET", "/api/v1/archicad/names")
+def r_ac_names(h, m, q):
+    name = (q.get("name") or "").strip()
+    if not name:
+        raise ApiError(400, "bad_request", "name is required")
+    link = ArchicadLink()
+    if not link.connect():
+        raise ApiError(409, "archicad_not_connected", "Archicad/Tapir not running")
+    try:
+        h.send_json(200, link.name_info(name))
+    except TapirError as e:
+        raise ApiError(502, "archicad_error", str(e)) from None
 
 
 @route("POST", "/api/v1/os/pick-folder")

@@ -129,6 +129,8 @@ class JobManager:
             except FileNotFoundError as e:
                 raise ApiError(412, "converter_missing", str(e)) from None
         if kind == "send":
+            if body.get("on_conflict") not in (None, "overwrite", "rename"):
+                raise ApiError(400, "bad_request", "on_conflict must be 'overwrite' or 'rename'")
             st = self.ac.probe_blocking()
             if not st["tapir"]["connected"]:
                 raise ApiError(409, "archicad_not_connected", "Archicad/Tapir not running")
@@ -436,7 +438,7 @@ class JobManager:
         link = ArchicadLink()
         if not link.connect():
             raise ApiError(409, "archicad_not_connected", "Archicad/Tapir not running")
-        embed = link.embed(br.result, br.name)             # embed only: ArchicadLink.place is never called
+        embed = link.embed(br.result, br.name, overwrite=job.body.get("on_conflict") == "overwrite")             # embed only: ArchicadLink.place is never called
         return {"build": build_summary(br, rec), "embed": embed}
 
     def _do_save(self, job: Job) -> dict:

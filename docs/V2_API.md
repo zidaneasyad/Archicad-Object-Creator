@@ -331,7 +331,7 @@ Job bodies and results:
 | `plan` | `{asset_id, settings}` | Plan summary (§6.6) |
 | `build` | `{asset_id, settings, fit_id?, plan_id?}` | Build summary (§6.7) |
 | `save` | `{build_id, folder?, overwrite?: false, include_xml?: false}` | `{folder, files:[…], overwritten:[…]}` |
-| `send` | `{asset_id, settings, build_id?}` | `{build: Build summary, embed: {ok, name, gsm_name, folder:"ObjectCreator", files, reported_error}}` |
+| `send` | `{asset_id, settings, build_id?, on_conflict?: "overwrite"\|"rename"}` | `{build: Build summary, embed: {ok, name, gsm_name, folder:"ObjectCreator", files, reported_error, replaced?}}` |
 
 - **Brief job names → API**: "fit (optimise LOD)" = `kind:"fit"` with `settings.mode:"optimise"`;
   "asis (convert as-is)" = `kind:"fit"` / `"build"` / `"send"` with `settings.mode:"asis"`. There is no `asis` kind:
@@ -353,7 +353,7 @@ GET    /api/v1/assets/{asset_id}                    -> Asset
 GET    /api/v1/assets/{asset_id}/original.glb       -> model/gltf-binary (§8)
 GET    /api/v1/assets/{asset_id}/lean               -> last LeanReport (§19.3) of this asset; 404 not_found if none yet (API 1.2)
 PATCH  /api/v1/assets/{asset_id}/materials/{mid}    body {color?:[r,g,b] sRGB 0..1, transparency?: 0..1}
-DELETE /api/v1/assets/{asset_id}                    -> 204
+DELETE /api/v1/assets/{asset_id}                    -> 204   drops asset, fits, plans, builds and their temp files (the web UI "Clear" button cancels the asset's jobs first)
 ```
 
 `Asset`:
@@ -437,6 +437,7 @@ the `.gsm` when the user loads it via Library Manager, so they share one folder.
 GET  /api/v1/archicad            -> Status (cached; never blocks)
 POST /api/v1/archicad/probe      -> 202; result arrives as an `archicad` event (scan can take up to ~8 s)
 GET  /api/v1/archicad/surfaces   -> {"surfaces":[…]}   reserved, see §16 gap G3
+GET  /api/v1/archicad/names?name=X -> {"name":"X","exists":bool,"suggestion":"X_v2"}   is X already a library part of the open project (409 archicad_not_connected, 400 bad_request)
 ```
 
 ```json
@@ -620,6 +621,14 @@ into the embedded library folder `ObjectCreator`, never overwrites (bumps `_vN` 
 libraries, and verifies by listing library parts. `embed.ok=false` with `reported_error` = "embedded but not
 confirmed". The UI says "Ready in library as chair_v2 — place it from the Object tool". **No placing.**
 If Tapir is not connected at enqueue time → `409 archicad_not_connected`; the UI shows Save as the primary button.
+
+**Name conflicts (API 1.3).** Before sending, the UI calls `GET /archicad/names?name=<archicad_name or default>`. If
+`exists`, it asks Overwrite / Rename (field prefilled with `suggestion`) / Cancel. The `send` job takes
+`on_conflict`: absent or `"rename"` = old behaviour (embed bumps `_vN` when taken; the UI sends the chosen name as
+`settings.archicad_name`); `"overwrite"` = `CopyFilesIntoEmbeddedLibrary` with `overwriteIfExists:true` into
+`ObjectCreator`, then `ReloadLibraries` (up to 180 s) and verification: the replaced part gets a new MainGUID, so
+`embed.replaced` = GUID changed; `embed.ok` is false if the old part stayed. Overwrite only replaces a part that
+lives in the folder `ObjectCreator` of the embedded library.
 
 ### 10.4 No converter (Archicad 30 not installed)
 
