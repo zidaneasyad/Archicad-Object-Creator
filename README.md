@@ -90,7 +90,7 @@ To install another branch or tag, run `bash ObjectCreator-Mac.command <branch-or
 ```
 git checkout v2                  # or: git checkout v1
 python -m venv .venv             # Python 3.12 (or: uv venv --python 3.12)
-.venv\Scriptsctivate           # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate           # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt  # or: uv pip install -r requirements.txt
 python -m objcreator             # v2: opens the browser; v1: opens the window. Optional: path/to/file.glb
 ```
