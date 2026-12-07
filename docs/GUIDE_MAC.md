@@ -46,7 +46,13 @@ The launcher made by option C (`~/Applications/Object Creator.app`) opens with a
 
 ![Object Creator in the browser: original and result side by side](img/v2/spinner-asis-3d.png)
 
-1. Open **Object Creator**. Your browser shows the app. At the top, the status chip says whether Archicad is connected.
+1. Open **Object Creator**. Your browser shows the app with an empty drop area. The moon button at the top right switches to dark mode.
+
+   | Light | Dark |
+   |---|---|
+   | ![empty light](img/v2/app-empty-light.png) | ![empty dark](img/v2/app-empty-dark.png) |
+
+   At the top, the status chip says whether Archicad is connected.
 2. Click **Open...** (or drag your file into the page) and pick your 3D file: OBJ, FBX, GLB/glTF, 3DM, IFC, STL, DAE and more.
 3. Check the size. The *Detected* line shows the guessed unit. If the object looks huge or tiny, change **Unit**.
 4. Choose what you want to do:

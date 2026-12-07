@@ -65,6 +65,16 @@ pip install -r requirements.txt  # or: uv pip install -r requirements.txt
 python -m objcreator             # opens the browser; optional: python -m objcreator path/to/file.glb
 ```
 
+## The app
+
+| Start: drag and drop a file (light mode) | Dark mode (moon button, top right) |
+|---|---|
+| ![empty window, light](docs/img/v2/app-empty-light.png) | ![empty window, dark](docs/img/v2/app-empty-dark.png) |
+
+![Dark mode with a model loading: original on the left, progress at the bottom](docs/img/v2/app-dark-loaded.png)
+
+*Dark mode, CC0 "Rockingchair 01" from [Poly Haven](https://polyhaven.com/a/Rockingchair_01) loading: the original shows at once, the result fills in when fitting is done (progress and Cancel at the bottom left).*
+
 ## Usage
 
 1. Start **Object Creator**. It opens in your browser; the chip at the top shows whether Archicad is connected (click it to rescan).
