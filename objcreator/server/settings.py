@@ -28,8 +28,11 @@ _FIELDS: list[dict] = [
     _f("texture_search_dirs", _L, [], "Texture search folders", "import", inv=("load",)),
     _f("tolerance_mm", _F, 8.0, "Tolerance", "simplify", ["optimise"], ("fit",), min=0.5, max=60.0, step=0.5, unit="mm"),
     _f("simple_tol_factor", _F, 4.0, "Simple level factor", "simplify", ["optimise"], ("fit",), min=1.5, max=20.0, step=0.5),
-    _f("budget_mb", _F, 2.0, "Size budget", "simplify", inv=("fit",), min=0.1, max=64.0, step=0.5, unit="MB",
-       help="As-is: warning threshold only."),
+    _f("budget_mb", _F, 2.0, "Size budget", "simplify", inv=("fit",), min=0.0, max=1024.0, step=0.5, unit="MB",
+       help="0 = no limit. Optimise: hard target. As-is: warning threshold only."),
+    _f("lean", _B, False, "Lossless clean", "simplify", inv=("fit",),
+       help="Weld exact duplicates, drop degenerate / duplicate faces, hidden inner shells, unused materials and "
+            "texture metadata; compact GDL text. Never changes visible geometry or textures."),
     _f("min_part_mm", _F, 4.0, "Min part size", "simplify", inv=("fit", "plan"), min=0.0, max=200.0, step=0.5, unit="mm"),
     _f("keep_floor_parts", _B, True, "Keep floor parts", "simplify", inv=("fit",)),
     _f("keep_textures", _B, True, "Keep textures", "simplify", ["optimise"], ("fit",), help="As-is always keeps textures."),
@@ -90,6 +93,8 @@ def _coerce(f: dict, v):
         raise _bad(n, f"must be one of {f['enum']}")
     if isinstance(v, bool):
         raise _bad(n, "expected a number")
+    if v is None and n == "budget_mb":                 # null = no limit
+        return 0.0
     try:
         x = int(v) if t == _I else float(v)
     except (TypeError, ValueError):
@@ -131,7 +136,8 @@ def to_engine(d: dict, out_dir: str = "", default_name: str = "Object") -> Setti
         unit=d["unit"], up_axis=d["up_axis"], rotate_z_deg=int(d["rotate_z_deg"]), origin=d["origin"],
         mode="faithful" if asis else "hybrid", multi_lod=not asis,
         tolerance_mm=float(d["tolerance_mm"]), min_part_mm=float(d["min_part_mm"]),
-        keep_floor_parts=d["keep_floor_parts"], budget_bytes=int(round(float(d["budget_mb"]) * 1048576)),
+        keep_floor_parts=d["keep_floor_parts"], budget_bytes=int(round(float(d["budget_mb"] or 0) * 1048576)),
+        lean=bool(d["lean"]),
         texture_search_dirs=list(d["texture_search_dirs"]),
         plan_res_mm=float(d["plan_res_mm"]), plan_quality=d["plan_quality"],
         fill_type=int(d["fill_type"]), fill_pen=int(d["fill_pen"]), fill_bg_pen=int(d["fill_bg_pen"]),

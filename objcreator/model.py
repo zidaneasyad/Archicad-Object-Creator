@@ -33,6 +33,7 @@ class Part:
     mesh: trimesh.Trimesh                      # metres, Z-up; keeps visual.uv if source had UVs
     material: int = 0                          # index into Asset.materials
     uv: Optional[np.ndarray] = None            # (n_vertices, 2) or None
+    src: int = -1                              # index of the source mesh in the file (loader), -1 = unknown
 
 
 @dataclass
@@ -42,6 +43,9 @@ class Asset:
     materials: list[MaterialSpec]
     unit_guess: str = "m"                      # what the loader decided: "mm","cm","m","in","ft"
     up_guess: str = "Z"                        # "Y" or "Z" (source up axis)
+    # full-resolution meshes when the loader pre-decimated `parts` (huge scans). `parts` is then the reduced working
+    # copy (preview, plan bake, Optimise fits); as-is 3D uses loaders.full_asset(). None = parts ARE full resolution.
+    full_parts: Optional[list] = field(default=None, repr=False)
 
     @property
     def extents(self) -> np.ndarray:
@@ -61,7 +65,7 @@ class Settings:
     tolerance_mm: float = 8.0                  # hybrid: max 90th-pct surface error per part
     min_part_mm: float = 4.0                   # parts smaller than this are dropped (both modes)
     keep_floor_parts: bool = True              # never drop parts touching z<=2 mm
-    budget_bytes: int = 2 * 1024 * 1024        # hard .gsm size limit
+    budget_bytes: Optional[int] = 2 * 1024 * 1024   # .gsm size limit; 0 / None = no limit (no budget loop)
     texture_search_dirs: list = field(default_factory=list)   # extra dirs to look for missing texture images
     # 2D
     plan_mode: Literal["baked", "project2"] = "baked"   # default value of bProject2D param
@@ -84,6 +88,7 @@ class Settings:
     archicad_name: str = ""                    # library part name (default = cleaned source file name)
     # materials
     keep_textures: bool = True                 # faithful mode: write DEFINE TEXTURE/MATERIAL + TEVE uv
+    lean: bool = False                         # lossless clean (objcreator/lean.py) + compact GDL text
     # levels of detail (one .gsm holds all three; iDetLevel3D picks one)
     multi_lod: bool = True                     # False: legacy single-level gsm per `mode`
     lod_default: int = 2                       # default iDetLevel3D: 1 Detailed, 2 Medium, 3 Simple (0 Auto by scale)
@@ -96,7 +101,11 @@ class Settings:
 
     @property
     def budget_mb(self) -> float:
-        return self.budget_bytes / (1024 * 1024)
+        return (self.budget_bytes or 0) / (1024 * 1024)
+
+    @property
+    def has_budget(self) -> bool:
+        return bool(self.budget_bytes) and self.budget_bytes > 0
 
 
 @dataclass

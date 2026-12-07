@@ -64,8 +64,11 @@ def merge_duplicate_materials(asset: Asset) -> int:
         remap[i] = keymap[k]
     removed = len(asset.materials) - len(new_mats)
     if removed:
-        for p in asset.parts:
-            p.material = remap.get(p.material, p.material)
+        seen: set = set()
+        for p in list(asset.parts) + list(asset.full_parts or []):     # full-res parts share the materials list
+            if id(p) not in seen:
+                seen.add(id(p))
+                p.material = remap.get(p.material, p.material)
         asset.materials[:] = new_mats
     return removed
 
@@ -75,14 +78,58 @@ def _check(cancel):
         raise Cancelled()
 
 
-UV_FACE_BYTES = 120         # textured face: PGON{2} carries a 12-number texture frame (gdl.texture_frames)
+UV_FACE_BYTES = 120         # (legacy constant) extra bytes of a PGON{2} texture frame; mesh_bytes now counts exactly
+F5_CHARS = 7.5              # mean length of a gdl._f5 frame component ("-0.12345")
+EDGES_PER_FACE = 1.53       # unique edges per triangle (1.5 closed, a little more with borders / non-manifold copies)
 
 
-def mesh_bytes(m: trimesh.Trimesh, uv: bool = False) -> int:
-    """Rough GDL text size of a mesh body (VERT ~24 B, EDGE ~24 B x 1.5 per face, PGON ~24 B; textured faces add
-    their PGON{2} frame)."""
-    nv, nf = len(m.vertices), len(m.faces)
-    return int(nv * 24 + nf * 1.5 * 24 + nf * 24 + (nf * UV_FACE_BYTES if uv else 0))
+def _avg_digits(n: float) -> float:
+    """Mean number of decimal digits of the integers 1..n."""
+    n = max(int(n), 1)
+    tot, lo, d = 0, 1, 1
+    while lo <= n:
+        hi = min(n, lo * 10 - 1)
+        tot += (hi - lo + 1) * d
+        lo *= 10
+        d += 1
+    return tot / n
+
+
+def _coord_chars(V: np.ndarray, k: int = 256) -> float:
+    """Mean length of gdl.f(x) over a sample of the vertex coordinates."""
+    from .gdl import f as gf
+    x = np.asarray(V, dtype=np.float64).reshape(-1)
+    if len(x) == 0:
+        return 6.0
+    x = x[np.linspace(0, len(x) - 1, min(len(x), k)).astype(np.int64)]
+    return float(np.mean([len(gf(float(v))) for v in x]))
+
+
+def mesh_bytes(m: trimesh.Trimesh, uv: bool = False, compact: bool = False) -> int:
+    """GDL text size of a mesh body as gdl.gdl_mesh writes it: vertices welded by position, BODY chunks of gdl.CHUNK
+    faces, VERT / EDGE (~1.5 per face) / PGON lines with their real number lengths; textured faces are PGON{2} with a
+    12-number texture frame. compact = the lean ", " -> "," formatting. Within a few % of the real script (the old
+    flat 24 B/line estimate undercounted textured faces by ~15 %)."""
+    from .gdl import CHUNK
+    V, nf = np.asarray(m.vertices), len(m.faces)
+    if nf == 0:
+        return 0
+    if uv and len(V):                                 # uv-split mesh: gdl welds by position
+        nvw = len(np.unique(np.round(V / 1e-6).astype(np.int64), axis=0))
+    else:
+        nvw = len(V)
+    nch = -(-nf // CHUNK)
+    ne = EDGES_PER_FACE * nf
+    dv, de = _avg_digits(nvw / nch), _avg_digits(ne / nch) + 0.5      # + sign of the edge reference
+    lc = _coord_chars(V)
+    sep = 1 if compact else 2
+    vert = nvw * (6 + 3 * lc + 2 * sep)
+    edge = ne * (12 + 2 * dv + 4 * sep)
+    if uv:
+        pgon = nf * (13 + 3 * lc + 9 * F5_CHARS + 3 * de + 18 * sep)
+    else:
+        pgon = nf * (9 + 3 * de + 5 * sep)
+    return int(vert + edge + pgon + 13 * nch)
 
 
 def _clean(m: trimesh.Trimesh, keep_uv: bool) -> trimesh.Trimesh:
@@ -465,7 +512,7 @@ def fit_parts_ex(asset: Asset, s: Settings, progress=None, cancel=None):
                             est_bytes=mesh_bytes(m, uv is not None), material=p.material, data=data))
         if progress:
             progress(1.0, "done")
-        if sum(f.est_bytes for f in fits) > s.budget_bytes:
+        if s.has_budget and sum(f.est_bytes for f in fits) > s.budget_bytes:
             warnings.append(f"over {s.budget_mb:g} MB: switch to hybrid or raise tolerance")
         return fits, warnings, float(s.tolerance_mm)
 
@@ -495,7 +542,7 @@ def fit_parts_ex(asset: Asset, s: Settings, progress=None, cancel=None):
 
     res = run([0], 0.1, 0.6)
     level, fits = 0, assemble(res, 0)
-    if sum(f.est_bytes for f in fits) > s.budget_bytes:
+    if s.has_budget and sum(f.est_bytes for f in fits) > s.budget_bytes:
         res = run(list(range(1, MAX_RETRIES + 1)), 0.6, 0.99)
         for j in range(MAX_RETRIES):
             level, fits = j + 1, assemble(res, j)
@@ -850,6 +897,10 @@ def fit_lods(asset: Asset, s: Settings, progress=None, cancel=None) -> LodFits:
 
     res = run(t_med, t_sim, 0.12, 0.8)
     medium, simple = assemble(res, 0), assemble(res, 1)
+    if not s.has_budget:                             # no limit: Detailed = full faithful mesh, tolerance as set
+        prog(1.0, "done")
+        return LodFits(detailed=list(full), medium=medium, simple=simple, tol_medium_mm=t_med * 1000.0,
+                       tol_simple_mm=t_sim * 1000.0, detailed_ratio=1.0, warnings=warnings, detailed_full=full)
     budget = int(s.budget_bytes * DETAIL_MARGIN)
     est = lambda fs: sum(f.est_bytes for f in fs)
     tried = 0

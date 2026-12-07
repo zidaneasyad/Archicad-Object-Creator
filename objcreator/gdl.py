@@ -201,7 +201,16 @@ SMOOTH_DEG = 45.0       # dihedral below this -> smooth (curved) edge; above -> 
 
 
 def gdl_mesh(m, uv=None, tex_wh=None) -> list[str]:
-    """One BODY per <=CHUNK faces. Vertices are welded by POSITION, so UV seams / normal splits never show as edges.
+    """Lines of gdl_mesh_chunks (all chunks)."""
+    out: list[str] = []
+    for lines in gdl_mesh_chunks(m, uv, tex_wh):
+        out += lines
+    return out
+
+
+def gdl_mesh_chunks(m, uv=None, tex_wh=None):
+    """Generator: one list of lines per BODY (<= CHUNK faces), so huge as-is meshes can be streamed to the xml file.
+    One BODY per <=CHUNK faces. Vertices are welded by POSITION, so UV seams / normal splits never show as edges.
     Edge status: smooth (dihedral < SMOOTH_DEG) -> `_s`, crease / border / non-manifold -> `_c` (script variables:
     3D window 3 and 1 = invisible like Archicad's own 3DM import with 'Smooth edges'; other views 2 and 0).
     Edges shared by >2 faces get a private copy per face (Archicad skips bodies with non-manifold edges).
@@ -214,7 +223,7 @@ def gdl_mesh(m, uv=None, tex_wh=None) -> list[str]:
         UVc = np.asarray(uv, dtype=np.float64)[F0[keep]]
         frames = texture_frames(Vw[F], UVc, float(tex_wh[0]), float(tex_wh[1]))
     if not len(F):
-        return []
+        return
     # edge status on the welded topology
     E = np.stack([F[:, [0, 1]], F[:, [1, 2]], F[:, [2, 0]]], 1).reshape(-1, 2)
     Es = np.sort(E, 1)
@@ -230,8 +239,8 @@ def gdl_mesh(m, uv=None, tex_wh=None) -> list[str]:
         a, b = o[0::2] // 3, o[1::2] // 3
         cosang = np.einsum("ij,ij->i", nrm[a], nrm[b])
         smooth[einv[o[0::2]]] = cosang > np.cos(np.radians(SMOOTH_DEG))
-    out: list[str] = []
     for c0 in range(0, len(F), CHUNK):
+        out: list[str] = []
         Fo = F[c0:c0 + CHUNK]
         used, inv = np.unique(Fo.ravel(), return_inverse=True)
         F2 = inv.reshape(Fo.shape)
@@ -262,7 +271,7 @@ def gdl_mesh(m, uv=None, tex_wh=None) -> list[str]:
                 pg.append(f"PGON{{2}} 3, 0, 0, 6, {fr}, {es[0]}, {es[1]}, {es[2]}")
         out += pg
         out.append("BODY -1")
-    return out
+        yield out
 
 
 # edge-status variables, set once at the top of the 3D script (see gdl_mesh). EDGE status: bit0 = hidden, bit1 = smooth.
@@ -332,8 +341,8 @@ def _body(fits: list[Fit], slot: dict, tex_for: dict, mat_var, tex_wh: dict | No
                 continue
             use(mat_var(n, tx))
             out.append(f"! {len(fg)} faithful part(s), material {n}" + (" textured" if tx else ""))
-            m, uv = _merge_faithful(fg, tx)
-            out += gdl_mesh(m, uv, tex_wh.get(mi) if tx else None)
+            wh = tex_wh.get(mi) if tx else None        # merged + written lazily (streamed for huge as-is meshes)
+            out.append(_Lazy(lambda fg=fg, tx=tx, wh=wh: gdl_mesh_chunks(*_merge_faithful(fg, tx), wh)))
         for ft in group:
             if ft.kind == "faithful":
                 continue
@@ -344,7 +353,7 @@ def _body(fits: list[Fit], slot: dict, tex_for: dict, mat_var, tex_wh: dict | No
             elif ft.kind == "box":
                 out += gdl_box(ft.data)
             else:
-                out += gdl_mesh(ft.mesh)
+                out.append(_Lazy(lambda m=ft.mesh: gdl_mesh_chunks(m)))
     return out
 
 
@@ -360,9 +369,93 @@ def texture_sizes(fits, tex_for: dict) -> dict:
     return out
 
 
-def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef], asis: bool = False) -> str:
+def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef], asis: bool = False,
+                compact: bool | None = None) -> str:
     """fits: list[Fit] (single level, legacy) or LodFits (Detailed / Medium / Simple in one part).
-    asis (single level only): no Block choice; iDetLevel3D fixed to 1 and hidden (Script_PR HIDEPARAMETER)."""
+    asis (single level only): no Block choice; iDetLevel3D fixed to 1 and hidden (Script_PR HIDEPARAMETER).
+    compact (default s.lean): lossless GDL text - "," without space, no comments, no indentation (same geometry)."""
+    pre, s3, post, compact = _xml_pieces(asset, fits, plan, s, textures, asis, compact)
+    return pre + "\n".join(_script_blocks(s3, compact)) + post
+
+
+def write_library_xml(path, asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef],
+                      asis: bool = False, compact: bool | None = None) -> None:
+    """library_xml streamed to `path` one BODY chunk at a time (a multi-million-face as-is mesh never exists as one
+    string). Same text as library_xml."""
+    pre, s3, post, compact = _xml_pieces(asset, fits, plan, s, textures, asis, compact)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(pre)
+        for i, blk in enumerate(_script_blocks(s3, compact)):
+            if i:
+                fh.write("\n")
+            fh.write(blk)
+        fh.write(post)
+
+
+class _Lazy:
+    """Deferred mesh body in a script list: fn() yields one list of lines per BODY chunk."""
+    __slots__ = ("fn",)
+
+    def __init__(self, fn):
+        self.fn = fn
+
+
+_QUOTE_SPLIT = re.compile(r'("[^"]*")')
+
+
+def _compact_line(line: str) -> str:
+    """Lossless GDL line compaction outside string literals: ", " -> ",", drop "!" comments, strip indentation."""
+    if '"' not in line:
+        k = line.find("!")
+        if k >= 0:
+            line = line[:k]
+        return line.replace(", ", ",").strip()
+    out = []
+    for seg in _QUOTE_SPLIT.split(line):
+        if seg.startswith('"') and seg.endswith('"') and len(seg) > 1:
+            out.append(seg)
+            continue
+        k = seg.find("!")
+        if k >= 0:
+            out.append(seg[:k].replace(", ", ","))
+            break
+        out.append(seg.replace(", ", ","))
+    return "".join(out).strip()
+
+
+def _finish(lines: list, compact: bool) -> str:
+    if compact:
+        lines = [c for c in (_compact_line(ln) for ln in lines) if c]
+    return wrap("\n".join(lines))
+
+
+def _script_blocks(items: list, compact: bool):
+    """Script items (lines and _Lazy mesh bodies) -> text blocks of whole lines, wrapped (+ compacted). Joining the
+    blocks with newlines gives the same text as wrap("\n".join(all lines))."""
+    buf: list = []
+    for it in items:
+        if isinstance(it, _Lazy):
+            if buf:
+                txt = _finish(buf, compact)
+                if txt or not compact:
+                    yield txt
+                buf = []
+            for lines in it.fn():
+                txt = "\n".join(lines)
+                yield wrap(txt.replace(", ", ",") if compact else txt)
+        else:
+            buf.append(it)
+    if buf:
+        txt = _finish(buf, compact)
+        if txt or not compact:
+            yield txt
+
+
+def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef], asis: bool,
+                compact: bool | None):
+    """-> (xml text before the 3D script, 3D script items, xml text after it, compact)."""
+    if compact is None:
+        compact = bool(getattr(s, "lean", False))
     lods = fits if isinstance(fits, LodFits) else None
     allf = _all_fits(fits)
     ext = asset.extents
@@ -527,7 +620,7 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
         plist.append(_param("Material", f"mat_{n:02d}", _clean(specs[i].name, 40) or f"Material {n}", "0"))
     vl = chr(10).join(vl)
 
-    return f'''<?xml version="1.0" encoding="UTF-8"?>
+    pre = f'''<?xml version="1.0" encoding="UTF-8"?>
 <Symbol IsArchivable="false" IsPlaceable="true" MainGUID="{str(uuid.uuid4()).upper()}" MigrationValue="Normal" Owner="0" Signature="0" Version="46">
 <Ancestry SectVersion="1" SectionFlags="0" SubIdent="0" Template="false"><MainGUID>{s.subtype_guid}</MainGUID></Ancestry>
 <CalledMacros SectVersion="2" SectionFlags="0" SubIdent="0"></CalledMacros>
@@ -540,8 +633,9 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
 </Parameters>
 </ParamSection>
 {_sect("Script_1D", "")}
-{_sect("Script_2D", wrap(chr(10).join(s2)))}
-{_sect("Script_3D", wrap(chr(10).join(s3)))}
+{_sect("Script_2D", _finish(s2, compact))}
+<Script_3D SectVersion="20" SectionFlags="0" SubIdent="0"><![CDATA['''
+    post = f''']]></Script_3D>
 {_sect("Script_PR", 'HIDEPARAMETER "iDetLevel3D"' if (asis and lods is None) else "")}
 {_sect("Script_UI", "")}
 {_sect("Script_VL", vl)}
@@ -549,3 +643,4 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
 <Keywords SectVersion="20" SectionFlags="0" SubIdent="0">{_cd("Object Creator")}</Keywords>
 </Symbol>
 '''
+    return pre, s3, post, compact

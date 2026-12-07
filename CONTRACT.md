@@ -52,3 +52,10 @@ One .gsm holds three levels; `iDetLevel3D` picks one (Integer, `VALUES{2}`: 0 Au
 - GDL params grouped by Title params: `2D Representation` (gs_fill_type, gs_fill_pen, gs_back_pen, gs_cont_pen, gs_inner_pen, bShowEdges2D, bHotspotBBox), `Floor Plan Display` (iPlanDisplay 1 Projected / 2 Symbolic baked [replaces bProject2D], iShowProj 1 To Floor Plan Range / 2 Entire, gs_ovh_ltype, gs_ovh_pen, gs_cut_h, bFaithful2D), `3D Representation` (iDetLevel3D, bSmoothEdges, bShowEdges3D), `Materials`. Fill = POLY2_B under the baked outline; inner lines banded by height, above gs_cut_h with overhead style when iShowProj = 1.
 - UI: "Archicad name" field = library part name; Send to Archicad only embeds (no place).
 - simplify: `_drop_enclosed` also drops duplicate/scaled shell copies; `merge_duplicate_materials`; process-pool workers rebuild the mesh from raw arrays (unpickled trimesh gave 6x wrong distances -> Medium = original mesh).
+
+## Round 4 additions (2026-12-07): as-is never reduced, lean, user budget
+- `loaders.load(path, s, keep_full=None)`: > 500 k faces -> `asset.parts` is a ~250 k working copy (preview, plan bake, Optimise). `keep_full` (default: as-is settings) keeps the full meshes in `Asset.full_parts`; `loaders.full_asset(asset, s)` = full-resolution view for as-is 3D (re-reads the file when not kept), `is_reduced`, `ensure_full`. `Part.src` = source mesh index.
+- `build.build_asis`: 3D from `full_asset` (never decimated), plan from the working copy, xml streamed (`gdl.write_library_xml`).
+- `objcreator/lean.py`: `analyse(asset, s) -> LeanReport` (no mutation), `apply(asset, report, work_dir)`, `ensure(asset, s)`; lossless only. `Settings.lean` also makes `gdl.library_xml(compact=True)` (", " -> ",", no comments).
+- `Settings.budget_bytes` 0 / None = no limit (`Settings.has_budget`): no budget loop anywhere, no size warnings.
+- `simplify.mesh_bytes(m, uv, compact)` counts real GDL text (number lengths, welded vertices, PGON{2} frames).

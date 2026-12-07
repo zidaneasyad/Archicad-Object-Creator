@@ -70,32 +70,19 @@ class _Raw:
 
 
 # ======================================================================= public
-def load(path: str, s: Optional[Settings] = None) -> Asset:
-    """Read `path` and return an Asset normalised to metres, Z-up, footprint centred on X/Y, base at z = 0 (Settings.origin)."""
+def load(path: str, s: Optional[Settings] = None, keep_full: Optional[bool] = None) -> Asset:
+    """Read `path` and return an Asset normalised to metres, Z-up, footprint centred on X/Y, base at z = 0 (Settings.origin).
+    Huge files (> PREDECIMATE_FACES) are pre-decimated to a ~WORK_FACES working copy (`asset.parts`: preview, plan
+    bake, Optimise fits). keep_full (default: as-is settings, i.e. mode "faithful" and not multi_lod) also keeps the
+    full-resolution meshes in `asset.full_parts` for the as-is 3D; otherwise full_asset() re-reads them on demand."""
     s = s or Settings()
+    if keep_full is None:
+        keep_full = s.mode == "faithful" and not s.multi_lod
     p = Path(path)
-    ext = p.suffix.lower()
-    if ext not in SUPPORTED:
-        raise ValueError(f"unsupported file type {ext!r}; supported: {' '.join(SUPPORTED)}")
-    if not p.is_file():
-        raise FileNotFoundError(path)
-
-    if ext == ".3dm":
-        raw = _load_3dm(p, s)
-    elif ext == ".ifc":
-        raw = _load_ifc(p, s)
-    elif ext in (".fbx", ".3ds"):
-        raw = _load_assimp(p, s)
-    else:
-        try:
-            raw = _load_trimesh(p, s)
-            if not raw.parts:
-                raise ValueError("trimesh found no triangle meshes")
-        except Exception as e:                    # noqa: BLE001 - any reader failure -> assimp
-            log.warning("trimesh failed on %s (%s); trying assimp", p.name, e)
-            raw = _load_assimp(p, s)
+    raw = _read(p, s)
+    nf0 = int(sum(len(m.faces) for _, m, _ in raw.parts if m is not None))
     try:
-        note = _predecimate(raw)
+        note, full = _predecimate(raw, keep_full=keep_full)
     except MemoryError:
         raise ValueError(f"{p.name} needs more memory than this computer has free. "
                          "Close other programs, or decimate the model first.") from None
@@ -106,13 +93,92 @@ def load(path: str, s: Optional[Settings] = None) -> Asset:
         raise ValueError(f"{p.name} has {nf:,} triangles, more than Object Creator can handle "
                          f"({MAX_INPUT_FACES:,}). Decimate it first (e.g. Blender Decimate or Rhino ReduceMesh).")
     try:
-        asset = _finalise(p, raw, s)
+        asset = _finalise(p, raw, s, full=full)
         if note:
             asset.__dict__["load_note"] = note
+            asset.__dict__["full_faces"] = nf0           # triangles in the file (before pre-decimation)
         return asset
     except MemoryError:
         raise ValueError(f"{p.name} ({nf:,} triangles) needs more memory than this computer has free. "
                          "Close other programs, or decimate the model first.") from None
+
+
+def _read(p: Path, s: Settings) -> "_Raw":
+    """Reader dispatch by extension -> _Raw (source units / axes, not split)."""
+    ext = p.suffix.lower()
+    if ext not in SUPPORTED:
+        raise ValueError(f"unsupported file type {ext!r}; supported: {' '.join(SUPPORTED)}")
+    if not p.is_file():
+        raise FileNotFoundError(str(p))
+    if ext == ".3dm":
+        return _load_3dm(p, s)
+    if ext == ".ifc":
+        return _load_ifc(p, s)
+    if ext in (".fbx", ".3ds"):
+        return _load_assimp(p, s)
+    try:
+        raw = _load_trimesh(p, s)
+        if not raw.parts:
+            raise ValueError("trimesh found no triangle meshes")
+        return raw
+    except Exception as e:                    # noqa: BLE001 - any reader failure -> assimp
+        log.warning("trimesh failed on %s (%s); trying assimp", p.name, e)
+        return _load_assimp(p, s)
+
+
+def is_reduced(asset: Asset) -> bool:
+    """True when the loader pre-decimated some source meshes (asset.parts is a reduced working copy)."""
+    return bool(asset.__dict__.get("_decimated"))
+
+
+def ensure_full(asset: Asset, s: Optional[Settings] = None) -> None:
+    """Make sure asset.full_parts holds the full-resolution meshes of every pre-decimated source mesh: re-reads the
+    source file (same reader, same transform as the first load) when the load did not keep them. No-op otherwise."""
+    dec = asset.__dict__.get("_decimated")
+    if not dec or asset.full_parts is not None:
+        return
+    raw = _read(Path(asset.source), s or Settings())
+    if len(raw.parts) <= max(dec):
+        raise ValueError(f"{Path(asset.source).name} changed since it was loaded; load it again")
+    asset.full_parts = _full_parts(asset, {i: raw.parts[i] for i in dec})
+    del raw
+
+
+def full_asset(asset: Asset, s: Optional[Settings] = None, merge: bool = True) -> Asset:
+    """Full-resolution view for the as-is 3D: the full mesh of every pre-decimated source + the working parts of all
+    other sources (shared objects). Same materials list object. Returns `asset` itself when nothing was reduced.
+    merge: merge duplicate materials on the real asset first (fit_parts_ex merges on the view, which could not remap
+    the working parts of pre-decimated sources)."""
+    if not is_reduced(asset):
+        return asset
+    ensure_full(asset, s)
+    if merge:
+        from .simplify import merge_duplicate_materials
+        merge_duplicate_materials(asset)             # remaps working AND full parts
+    dec = set(asset.__dict__["_decimated"])
+    parts = list(asset.full_parts or []) + [p for p in asset.parts if p.src not in dec]
+    view = Asset(source=asset.source, parts=parts, materials=asset.materials, unit_guess=asset.unit_guess,
+                 up_guess=asset.up_guess)
+    for k in ("unit_note", "load_note"):
+        if k in asset.__dict__:
+            view.__dict__[k] = asset.__dict__[k]
+    view.__dict__["full_view_of"] = asset
+    return view
+
+
+def _full_parts(asset: Asset, meshes: dict, transform: bool = True) -> list:
+    """Full-resolution Parts (one per pre-decimated source mesh, not split) in the asset's final coordinates.
+    transform=False: the meshes are already in final coordinates (first load)."""
+    out = []
+    for i, (name, m, key) in sorted(meshes.items()):
+        if m is None or len(m.faces) == 0:
+            continue
+        if transform:
+            m.apply_transform(asset.__dict__["_load_xform"])     # positive det: no winding change
+        _strip_heavy_visual(m)
+        mat = next((q.material for q in asset.parts if q.src == i), asset.__dict__.get("_src_material", {}).get(i, 0))
+        out.append(Part(name=name, mesh=m, material=mat, uv=_uv_of(m), src=i))
+    return out
 
 
 # ======================================================================= normalisation
@@ -193,15 +259,17 @@ def _components(m: trimesh.Trimesh) -> list:
     return [np.sort(g) for g in np.split(order, cuts)]
 
 
-def _predecimate(raw: _Raw, progress=None) -> str:
+def _predecimate(raw: _Raw, progress=None, keep_full: bool = False) -> tuple:
     """Huge inputs (photogrammetry scans, millions of triangles): decimate every big mesh to its share of
-    WORK_FACES before splitting / fitting. The .gsm levels are far coarser than this, so nothing visible is lost,
-    while every later step (components, cleanup, error metric, uv transfer, preview, plan) stays fast and in RAM.
-    Textured meshes keep their uv (chart-aware transfer, _decimate_textured). -> note for the UI ("" = untouched)."""
+    WORK_FACES before splitting / fitting. The working copy drives every later step (components, cleanup, error metric,
+    uv transfer, preview, plan, Optimise LODs) fast and in RAM. Textured meshes keep their uv (chart-aware transfer,
+    _decimate_textured). -> (note for the UI, "" = untouched; {raw index: full (name, mesh, key)}). The dict always
+    lists every decimated index; the full mesh is kept (value) only with keep_full (as-is 3D), else value None."""
     sizes = [len(m.faces) if m is not None else 0 for _, m, _ in raw.parts]
     total = int(sum(sizes))
     if total <= PREDECIMATE_FACES:
-        return ""
+        return "", {}
+    full: dict = {}
     for i, (name, m, key) in enumerate(raw.parts):
         tgt = max(int(WORK_FACES * sizes[i] / total), 1000)
         if m is None or sizes[i] <= tgt * 1.05:
@@ -210,9 +278,10 @@ def _predecimate(raw: _Raw, progress=None) -> str:
             progress(f"decimating {name} ({sizes[i]:,} -> {tgt:,} triangles)")
         d = _decimate_textured(m, tgt)
         raw.parts[i] = (name, d, key)
+        full[i] = (name, m, key) if keep_full else None
         del m, d
     after = sum(len(m.faces) for _, m, _ in raw.parts if m is not None)
-    return f"decimated {total:,} -> {after:,} triangles"
+    return f"decimated {total:,} -> {after:,} triangles" + (" (full resolution kept for as-is)" if keep_full else ""), full
 
 
 def _drop_decimation_crumbs(d: trimesh.Trimesh, small: int = 32) -> None:
@@ -361,16 +430,18 @@ def _uv_of(m: trimesh.Trimesh) -> Optional[np.ndarray]:
     return np.asarray(uv, dtype=np.float64)
 
 
-def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
+def _finalise(p: Path, raw: _Raw, s: Settings, full: Optional[dict] = None) -> Asset:
+    """full: {raw index: (name, full mesh, key) | None} from _predecimate (pre-decimated sources)."""
     ext = p.suffix.lower()
-    meshes = [(n, m, k) for n, m, k in raw.parts if m is not None and len(m.faces) > 0]
+    full = full or {}
+    meshes = [(i, n, m, k) for i, (n, m, k) in enumerate(raw.parts) if m is not None and len(m.faces) > 0]
     if not meshes:
         raise ValueError(f"{p.name}: no mesh geometry found")
 
     # ---- unit
     unit_note = ""
-    lo = np.min([m.bounds[0] for _, m, _ in meshes], 0)
-    hi = np.max([m.bounds[1] for _, m, _ in meshes], 0)
+    lo = np.min([m.bounds[0] for _, _, m, _ in meshes], 0)
+    hi = np.max([m.bounds[1] for _, _, m, _ in meshes], 0)
     size = float((hi - lo).max())
     if s.unit != "auto" and ext != ".ifc":           # IFC geometry is already in metres (file units applied)
         unit, scale = s.unit, UNIT_SCALE[s.unit]
@@ -414,7 +485,7 @@ def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
     # ---- parts
     parts: list[Part] = []
     used: dict = {}
-    for name, m, key in meshes:
+    for src, name, m, key in meshes:
         m.apply_transform(M)                         # positive det: no winding change
         groups = _components(m) if raw.split else [np.arange(len(m.faces))]
         if len(groups) > 1:
@@ -427,10 +498,12 @@ def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
             k = used.get(base, 0)
             used[base] = k + 1
             pname = base if k == 0 else f"{base}_{k}"
-            parts.append(Part(name=pname, mesh=sub, material=key_to_idx.get(key, 0), uv=_uv_of(sub)))
+            parts.append(Part(name=pname, mesh=sub, material=key_to_idx.get(key, 0), uv=_uv_of(sub), src=src))
+    kept = {i: v for i, v in full.items() if v is not None}
+    for i, (name, fm, key) in kept.items():          # full-resolution copies: same transform as their working copy
+        fm.apply_transform(M)
 
-    lo = np.min([pt.mesh.bounds[0] for pt in parts], 0)
-    hi = np.max([pt.mesh.bounds[1] for pt in parts], 0)
+    lo = np.min([pt.mesh.bounds[0] for pt in parts] + [fm.bounds[0] for _, fm, _ in kept.values()], 0)
     shift = -lo                                    # min_corner / bottom_back_left: min corner at 0,0,0
     if s.origin == "bottom_center":                # default: footprint centred on X/Y, base stays on z = 0
         # (no vertical centring: a chair's anchor stays at the floor). Centre on the parts that survive
@@ -446,6 +519,14 @@ def _finalise(p: Path, raw: _Raw, s: Settings) -> Asset:
     asset = Asset(source=str(p.resolve()), parts=parts, materials=specs, unit_guess=unit, up_guess=src_up)
     if unit_note:
         asset.__dict__["unit_note"] = unit_note
+    if full:                                         # pre-decimated: remember how to rebuild the full meshes
+        asset.__dict__["_decimated"] = sorted(full)
+        asset.__dict__["_load_xform"] = trimesh.transformations.translation_matrix(shift) @ M
+        asset.__dict__["_src_material"] = {i: key_to_idx.get(raw.parts[i][2], 0) for i in full}
+        if kept:
+            for i, (name, fm, key) in kept.items():
+                fm.apply_translation(shift)
+            asset.full_parts = _full_parts(asset, kept, transform=False)
     return asset
 
 

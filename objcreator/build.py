@@ -10,12 +10,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .gdl import library_xml, textured_materials
+from .gdl import library_xml, textured_materials, write_library_xml
 from .model import Asset, BuildResult, LodFits, Settings, TextureRef
 from .plan2d import bake_plan
+from .loaders import full_asset, is_reduced
 from .simplify import Cancelled, fit_detailed_to, fit_lods, fit_parts_ex
 
 MAX_BUDGET_RETRIES = 6
+ASIS_WARN_BYTES = 100 * 2**20      # as-is 3D script estimate above this: converter failures are reported as "too large"
 HARMLESS = ("missing ancestor",)
 
 
@@ -51,15 +53,19 @@ def find_converter() -> str:
     raise FileNotFoundError("Archicad 30 LP_XMLConverter not found; set OC_LPXML to its path")
 
 
-def compile_xml(xml_text: str, title: str, out_dir: str, texture_files=(), converter: str | None = None):
-    """Write xml, run convertlibrary. Returns (gsm_path, xml_path, converter_log). Raises RuntimeError if no gsm."""
+def compile_xml(xml_text, title: str, out_dir: str, texture_files=(), converter: str | None = None):
+    """Write xml, run convertlibrary. Returns (gsm_path, xml_path, converter_log). Raises RuntimeError if no gsm.
+    xml_text: the xml string, or a callable writer(path) that writes it (streamed, for huge as-is meshes)."""
     conv = converter or find_converter()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="oc_build_") as tmp:
         xd, gd = Path(tmp) / "xml", Path(tmp) / "gsm"
         xd.mkdir()
-        (xd / f"{title}.xml").write_text(xml_text, encoding="utf-8")
+        if callable(xml_text):
+            xml_text(xd / f"{title}.xml")
+        else:
+            (xd / f"{title}.xml").write_text(xml_text, encoding="utf-8")
         for t in texture_files:                                       # images resolvable next to the xml
             shutil.copy(t.path, xd / t.name)
         r = subprocess.run([conv, "convertlibrary", "-l", "UTF8", "-reportlevel", "2", "-interpret", str(xd), str(gd)],
@@ -156,6 +162,14 @@ def _prepare_textures(asset: Asset, s: Settings, out_dir: str, warn) -> None:
         asset.materials[i] = dataclasses.replace(spec, texture=done[key])
 
 
+def _lean(asset: Asset, s: Settings, out_dir: str, warn) -> None:
+    """Settings.lean: lossless clean of the asset (once per target; a no-op when the fit job already did it)."""
+    if not getattr(s, "lean", False):
+        return
+    from . import lean
+    lean.ensure(asset, s, work_dir=str(Path(out_dir) / "_lean"))
+
+
 def build_lods(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodFits | None = None,
                plan=None) -> BuildResult:
     """Three-LOD build: fit_lods -> plan -> xml -> compile. Over budget (real .gsm): Medium and Simple stay, only the
@@ -174,6 +188,7 @@ def build_lods(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodF
         if w not in warnings:
             warnings.append(w)
 
+    _lean(asset, s, out_dir, warn)
     if plan is None:
         prog(0.0, "plan")
         plan = bake_plan(asset, s, progress=lambda fr, m: prog(0.02 + 0.2 * fr, "plan"), cancel=cancel)
@@ -193,7 +208,7 @@ def build_lods(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodF
         for ln in converter_errors(log):
             warn("converter: " + ln)
         size = os.path.getsize(gsm)
-        if size <= s.budget_bytes or attempt == MAX_BUDGET_RETRIES:
+        if not s.has_budget or size <= s.budget_bytes or attempt == MAX_BUDGET_RETRIES:
             break
         # real .gsm over budget: shrink only the Detailed estimate room by the overshoot (scaled to estimate units)
         full = lods.detailed_full or lods.detailed
@@ -208,7 +223,7 @@ def build_lods(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodF
         else:
             warn(f"gsm {size / 1048576:.2f} MB over budget: Detailed level decimated to {k * 100:.0f}% of faces")
         lods.detailed, lods.detailed_ratio = det, k
-    if size > s.budget_bytes:
+    if s.has_budget and size > s.budget_bytes:
         warn(f"over {s.budget_mb:g} MB (final {size / 1048576:.2f} MB)")
     if textures:
         _copy_textures(textures, out_dir)
@@ -241,6 +256,7 @@ def build(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodFits |
             seen.add(w)
             warnings.append(w)
 
+    _lean(asset, s, out_dir, warn)
     prog(0.0, "plan")
     plan = bake_plan(asset, s, progress=lambda fr, m: prog(0.02 + 0.28 * fr, "plan"), cancel=cancel)
 
@@ -266,7 +282,7 @@ def build(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodFits |
         for ln in converter_errors(log):
             warn("converter: " + ln)
         size = os.path.getsize(gsm)
-        if size <= s.budget_bytes:
+        if not s.has_budget or size <= s.budget_bytes:
             break
         if s.mode == "faithful":
             warn(f"over {s.budget_mb:g} MB: switch to hybrid or raise tolerance")
@@ -290,7 +306,9 @@ def build(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodFits |
 def build_asis(asset: Asset, s: Settings, progress=None, cancel=None, fits=None, plan=None) -> BuildResult:
     """Convert as-is: faithful mesh only (cleanup: weld, degenerate faces; no decimation), textures/PGON{2} frames,
     one level, no budget loop. `fits` (list[Fit] from fit_parts_ex) and `plan` (Plan2D) may be passed in; missing ones
-    are computed. s.budget_mb is only a warning threshold: the gsm is never shrunk. iDetLevel3D is fixed + hidden."""
+    are computed. s.budget_mb is only a warning threshold: the gsm is never shrunk. iDetLevel3D is fixed + hidden.
+    Pre-decimated scans: the 3D uses the FULL-resolution meshes (loaders.full_asset), the plan the reduced working
+    copy (asset.parts). The xml is streamed to disk (a multi-million-face mesh never exists as one string)."""
     def prog(fr, msg):
         if progress:
             progress(max(0.0, min(1.0, fr)), msg)
@@ -305,13 +323,18 @@ def build_asis(asset: Asset, s: Settings, progress=None, cancel=None, fits=None,
         if w not in warnings:
             warnings.append(w)
 
+    _lean(asset, s, out_dir, warn)
     if plan is None:
         prog(0.0, "plan")
         plan = bake_plan(asset, s, progress=lambda fr, m: prog(0.02 + 0.28 * fr, "plan"), cancel=cancel)
     if fits is None:
-        fits, fw, _tol = fit_parts_ex(asset, s, progress=lambda fr, m: prog(0.3 + 0.3 * fr, m), cancel=cancel)
+        full = full_asset(asset, s)
+        fits, fw, _tol = fit_parts_ex(full, s, progress=lambda fr, m: prog(0.3 + 0.3 * fr, m), cancel=cancel)
+        del full
         for w in fw:
             warn(w)
+    if is_reduced(asset):
+        src_faces = sum(len(p.mesh.faces) for p in full_asset(asset, s, merge=False).parts)
     _prepare_textures(asset, s, out_dir, warn)
     tex_map = textured_materials(asset, fits, s)
     textures, names = [], set()
@@ -320,12 +343,21 @@ def build_asis(asset: Asset, s: Settings, progress=None, cancel=None, fits=None,
             names.add(t.name)
             textures.append(t)
     prog(0.7, "compile")
-    xml = library_xml(asset, fits, plan, s, textures, asis=True)
-    gsm, xmlp, log = compile_xml(xml, s.title, out_dir, textures, conv)
+    writer = lambda path: write_library_xml(path, asset, fits, plan, s, textures, asis=True)      # noqa: E731
+    try:
+        gsm, xmlp, log = compile_xml(writer, s.title, out_dir, textures, conv)
+    except RuntimeError as e:
+        est = sum(ft.est_bytes for ft in fits)
+        if est > ASIS_WARN_BYTES:                     # 2.87M textured faces (~600 MB script): converter crashes -7003
+            raise RuntimeError(f"LP_XMLConverter could not write this as-is library part (3D script ~{est / 2**20:.0f} MB, "
+                               f"{sum(len(ft.mesh.faces) for ft in fits):,} faces): too large for one Archicad object. "
+                               "Use Optimise (budget 0 = no limit keeps the reduced working mesh) or decimate the "
+                               "source.\n" + str(e)[-1500:]) from None
+        raise
     for ln in converter_errors(log):
         warn("converter: " + ln)
     size = os.path.getsize(gsm)
-    if size > s.budget_bytes:
+    if s.has_budget and size > s.budget_bytes:
         warn(f"as-is file is {size / 1048576:.2f} MB (over {s.budget_mb:g} MB); not reduced")
     if textures:
         _copy_textures(textures, out_dir)

@@ -378,6 +378,14 @@ def r_asset_glb(h, m, q):
     h.send_cached(data, "model/gltf-binary", f"{rec.asset_id}-o{int(per_part)}-r{rec.materials_rev}")
 
 
+@route("GET", r"/api/v1/assets/(as_[0-9a-f]+)/lean")
+def r_asset_lean(h, m, q):
+    rec = h.server.state.asset(m.group(1))
+    if rec.lean_report is None:
+        raise not_found("lean report")
+    h.send_json(200, rec.lean_report)
+
+
 @route("GET", r"/api/v1/assets/(as_[0-9a-f]+)/textures/(m\d+)")
 def r_asset_tex(h, m, q):
     rec = h.server.state.asset(m.group(1))
@@ -423,6 +431,8 @@ def r_fit_glb(h, m, q):
     n = int(m.group(2))
     if fr.mode == "asis" and n != 1:
         raise not_found("level")
+    from objcreator import loaders
+    preview_working = fr.mode == "asis" and loaders.is_reduced(rec.asset)    # full-res scan: preview the reduced copy
     dev, heat = q.get("deviation", "1") != "0", q.get("heat") == "1"
     per_part = q.get("per_part") == "1"
     summ = fit_summary(rec, fr)["levels"][str(n)]
@@ -430,8 +440,8 @@ def r_fit_glb(h, m, q):
     with rec.cache_lock:
         data = fr.glb_cache.get(key)
         if data is None:
-            data = glb.fits_glb(rec, fr, n, deviation=dev, heat=heat, heat_max_mm=summ["heat_max_mm"],
-                                per_part=per_part)
+            data = glb.asset_glb(rec, per_part=per_part) if preview_working else \
+                glb.fits_glb(rec, fr, n, deviation=dev, heat=heat, heat_max_mm=summ["heat_max_mm"], per_part=per_part)
             fr.glb_cache[key] = data
     h.send_cached(data, "model/gltf-binary", f"{fr.fit_id}-{n}-{int(dev)}{int(heat)}{int(per_part)}-r{rec.materials_rev}")
 

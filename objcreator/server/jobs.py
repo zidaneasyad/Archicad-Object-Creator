@@ -7,7 +7,7 @@ import time
 import traceback
 from pathlib import Path
 
-from objcreator import archicad, build as build_mod, loaders, simplify
+from objcreator import archicad, build as build_mod, lean, loaders, simplify
 from objcreator.archicad import ArchicadLink, TapirError
 from objcreator.plan2d import bake_plan
 from objcreator.simplify import Cancelled
@@ -17,7 +17,7 @@ from .events import EventBus, now_iso
 from .state import AssetRec, BuildRec, FitRec, PlanRec, State, asset_summary, new_id
 
 log = logging.getLogger("objcreator.server")
-ENGINE_KINDS = ("load", "fit", "plan", "build", "send")
+ENGINE_KINDS = ("load", "fit", "plan", "build", "send", "analyse")
 KINDS = ENGINE_KINDS + ("save",)
 PROGRESS_MIN_DT = 0.1
 
@@ -111,7 +111,7 @@ class JobManager:
         asset_id = None
         if kind == "load":
             self._validate_source(body.get("source"))
-        elif kind in ("fit", "plan", "build", "send"):
+        elif kind in ("fit", "plan", "build", "send", "analyse"):
             asset_id = body.get("asset_id")
             self.state.asset(asset_id)
             if kind == "build":
@@ -179,6 +179,8 @@ class JobManager:
                 hit = j.kind in ("fit", "plan") and j.asset_id == new.asset_id
             elif new.kind == "plan":
                 hit = j.kind == "plan" and j.asset_id == new.asset_id
+            elif new.kind == "analyse":
+                hit = j.kind == "analyse" and j.asset_id == new.asset_id
             else:
                 hit = False
             if hit:
@@ -237,7 +239,7 @@ class JobManager:
 
     def _run(self, job: Job):
         rec = None
-        if job.kind in ("fit", "plan", "build", "send", "save"):
+        if job.kind in ("fit", "plan", "build", "send", "save", "analyse"):
             try:
                 rec = self.state.asset(job.asset_id)
                 with self.state.lock:
@@ -308,7 +310,7 @@ class JobManager:
             self.bus.publish("asset", {"asset_id": gone, "evicted": True})
         job.asset_id = aid
         for k in job.body.get("follow") or []:
-            if k in ("fit", "plan"):
+            if k in ("fit", "plan", "analyse"):
                 try:
                     self.submit({"kind": k, "asset_id": aid, "settings": job.settings}, parent=job.job_id)
                 except ApiError:
@@ -320,10 +322,15 @@ class JobManager:
         sapi = job.settings
         s = S.to_engine(sapi, default_name=rec.default_name)
         _, fk, _ = S.keys(sapi, rec.source_path, rec.load_key)
+        self._lean(rec, s, sapi, job)
         part_mids, obj_mid = State.mid_snapshot(rec)
         prog = lambda f, m="": self._progress(job, f, m)             # noqa: E731
-        if sapi["mode"] == "asis":
-            fits, warns, tol = simplify.fit_parts_ex(rec.asset, s, progress=prog, cancel=job.cancel)
+        if sapi["mode"] == "asis":                # pre-decimated scan: the full-resolution meshes (never reduced)
+            if loaders.is_reduced(rec.asset) and rec.asset.full_parts is None:
+                self._progress(job, 0.0, "loading full resolution")
+            full = loaders.full_asset(rec.asset, s)
+            fits, warns, tol = simplify.fit_parts_ex(full, s, progress=prog, cancel=job.cancel)
+            del full
         else:
             fits = simplify.fit_lods(rec.asset, s, progress=prog, cancel=job.cancel)
             warns, tol = list(fits.warnings), fits.tol_medium_mm
@@ -334,6 +341,36 @@ class JobManager:
         self.state.add(self.state.fits, fr.fit_id, fr)
         job.warnings = list(warns)
         return fit_summary(rec, fr)
+
+    def _lean(self, rec: AssetRec, s, sapi: dict, job: Job):
+        """settings.lean: lossless clean of the stored asset, once per target (parts / full). Lossless, so it is
+        not undone when lean is switched off again. Keeps mids stable (merged / dropped materials are aliased)."""
+        if not sapi.get("lean"):
+            return None
+        part_mids, obj_mid = State.mid_snapshot(rec)
+        nmat = len(rec.asset.materials)
+        self._progress(job, 0.0, "lean")
+        rep = lean.ensure(rec.asset, s, work_dir=str(rec.dir / "lean"))
+        if rep is None:
+            return None
+        State.remap_after_fit(rec, part_mids, obj_mid)
+        if len(rec.asset.materials) != nmat:
+            rec.materials_rev += 1
+        rec.lean_report = dict(rep.to_dict(), asset_id=rec.asset_id)
+        with rec.cache_lock:
+            rec.glb_cache.clear()
+        self.bus.publish("asset", {"asset_id": rec.asset_id, "materials_rev": rec.materials_rev, "lean": True})
+        return rep
+
+    def _do_analyse(self, job: Job) -> dict:
+        """LeanReport of what a lossless clean would remove (no mutation; as-is on a pre-decimated scan loads the
+        full-resolution meshes first)."""
+        rec = self.state.asset(job.asset_id)
+        s = S.to_engine(job.settings, default_name=rec.default_name)
+        self._progress(job, 0.05, "analysing")
+        rep = lean.analyse(rec.asset, s)
+        rec.lean_report = dict(rep.to_dict(), asset_id=rec.asset_id)
+        return rec.lean_report
 
     def _do_plan(self, job: Job) -> dict:
         rec = self.state.asset(job.asset_id)
@@ -363,6 +400,7 @@ class JobManager:
             if pr.asset_id == rec.asset_id and pr.key == pk:
                 plan, reused["plan"] = pr.plan, True
         prog = lambda f, m="": self._progress(job, lo + (hi - lo) * f, m)        # noqa: E731
+        self._lean(rec, s, sapi, job)
         if sapi["mode"] == "asis":
             fn = getattr(build_mod, "build_asis", None)
             if fn is not None:
@@ -434,8 +472,15 @@ def _faces(fits) -> int:
     return int(sum(len(f.mesh.faces) for f in fits))
 
 
+def _src_faces(rec: AssetRec, mode: str) -> int:
+    a = rec.asset
+    if mode == "asis" and loaders.is_reduced(a) and a.full_parts is not None:     # as-is 3D = full resolution
+        return int(sum(len(p.mesh.faces) for p in loaders.full_asset(a, merge=False).parts))
+    return int(sum(len(p.mesh.faces) for p in a.parts))
+
+
 def fit_summary(rec: AssetRec, fr: FitRec) -> dict:
-    src_faces = int(sum(len(p.mesh.faces) for p in rec.asset.parts))
+    src_faces = _src_faces(rec, fr.mode)
     if fr.mode == "asis":
         lv = {"1": {"name": "As-is", "faces": _faces(fr.fits), "est_bytes": int(sum(f.est_bytes for f in fr.fits)),
                     "heat_max_mm": 1.0, "ratio": 1.0}}
@@ -450,17 +495,17 @@ def fit_summary(rec: AssetRec, fr: FitRec) -> dict:
               "3": {"name": "Simple", "faces": _faces(L.simple), "est_bytes": L.est_bytes(3), "heat_max_mm": ts}}
         total, tol_med, tol_sim = L.est_bytes(), tm, ts
     return {"fit_id": fr.fit_id, "asset_id": fr.asset_id, "mode": fr.mode, "levels": lv, "src_faces": src_faces,
-            "est_total_bytes": int(total), "budget_bytes": int(fr.budget_bytes), "tol_medium_mm": tol_med,
+            "est_total_bytes": int(total), "budget_bytes": int(fr.budget_bytes or 0), "tol_medium_mm": tol_med,
             "tol_simple_mm": tol_sim, "warnings": list(fr.warnings), "materials_rev": fr.materials_rev}
 
 
 def build_summary(br: BuildRec, rec: AssetRec | None = None) -> dict:
     r = br.result
     gsm = Path(r.gsm_path)
-    budget = S.to_engine(br.settings).budget_bytes
+    budget = int(S.to_engine(br.settings).budget_bytes or 0)
     return {"build_id": br.build_id, "asset_id": br.asset_id, "mode": br.mode, "name": br.name,
-            "gsm_name": gsm.name, "gsm_bytes": int(r.gsm_bytes), "budget_bytes": int(budget),
-            "over_budget": bool(r.gsm_bytes > budget),
+            "gsm_name": gsm.name, "gsm_bytes": int(r.gsm_bytes), "budget_bytes": budget,
+            "over_budget": bool(budget > 0 and r.gsm_bytes > budget),
             "lod_bytes": {str(k): int(v) for k, v in (r.lod_bytes or {}).items()},
             "src_faces": int(r.src_faces), "out_faces": int(r.out_faces),
             "tolerance_used_mm": float(r.tolerance_used_mm),

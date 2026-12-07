@@ -1,6 +1,7 @@
 # Object Creator v2 — engine ↔ browser API (milestone M1)
 
-Status: spec, v2 branch. First issue 2026-12-03 (API **1.0**); revision 2026-12-07 (API **1.1**, `/api/v1`).
+Status: spec, v2 branch. First issue 2026-12-03 (API **1.0**); revision 2026-12-07 (API **1.1**, `/api/v1`);
+revision 2026-12-07 (API **1.2**, additive: full-resolution as-is, lossless clean "lean", budget 0 = no limit, §19).
 Implements: `docs/V2_PLAN.md` M1. Consumers: M2 (server, `objcreator/server/`), M3 (web UI, `objcreator/web/`), M4 (as-is path).
 
 Revision 2026-12-07 (this file is the contract; where M2–M4 code and this text disagree, §18 lists it):
@@ -151,7 +152,8 @@ adapter falls back to the legacy `build.build` single-level path. In the UI, "Co
 | `texture_search_dirs` | `texture_search_dirs` | list of server paths | `[]` | both | load |
 | `tolerance_mm` | `tolerance_mm` | 0.5 … 60, step 0.5 | `8.0` | optimise | fit |
 | `simple_tol_factor` | `simple_tol_factor` | 1.5 … 20, step 0.5 | `4.0` | optimise | fit |
-| `budget_mb` | `budget_bytes` (= MB × 1 048 576) | 0.1 … 64, step 0.5 | `2.0` | both (asis: warn only) | fit |
+| `budget_mb` | `budget_bytes` (= MB × 1 048 576) | 0 … 1024, step 0.5; **0 or `null` = no limit** (API 1.2) | `2.0` | both (asis: warn only) | fit |
+| `lean` (API 1.2) | `lean` | bool: lossless clean (§19.2) + compact GDL text | `false` | both | fit |
 | `min_part_mm` | `min_part_mm` | 0 … 200 | `4.0` | both | fit, plan |
 | `keep_floor_parts` | `keep_floor_parts` | bool | `true` | both | fit |
 | `keep_textures` | `keep_textures` | bool | `true` | optimise (asis forces `true`) | fit |
@@ -323,7 +325,8 @@ Job bodies and results:
 
 | kind | Body | `result` |
 |---|---|---|
-| `load` | `{source: {upload_id, main} \| {path}, settings, follow?: ["fit","plan"]}` (`path` = §6.2b) | Asset summary (§6.4) |
+| `load` | `{source: {upload_id, main} \| {path}, settings, follow?: ["fit","plan","analyse"]}` (`path` = §6.2b) | Asset summary (§6.4) |
+| `analyse` (API 1.2) | `{asset_id, settings}` | LeanReport (§19.3); no mutation. Also cached for `GET …/assets/{id}/lean` |
 | `fit` | `{asset_id, settings}` | Fit summary (§6.5) |
 | `plan` | `{asset_id, settings}` | Plan summary (§6.6) |
 | `build` | `{asset_id, settings, fit_id?, plan_id?}` | Build summary (§6.7) |
@@ -348,6 +351,7 @@ Job bodies and results:
 ```
 GET    /api/v1/assets/{asset_id}                    -> Asset
 GET    /api/v1/assets/{asset_id}/original.glb       -> model/gltf-binary (§8)
+GET    /api/v1/assets/{asset_id}/lean               -> last LeanReport (§19.3) of this asset; 404 not_found if none yet (API 1.2)
 PATCH  /api/v1/assets/{asset_id}/materials/{mid}    body {color?:[r,g,b] sRGB 0..1, transparency?: 0..1}
 DELETE /api/v1/assets/{asset_id}                    -> 204
 ```
@@ -668,7 +672,9 @@ Warnings are never errors: they come as `warnings: [str]` on fit/build results, 
 - The web UI is shipped inside the same package, so client/server mismatches only happen with a stale tab across an
   update: the UI compares `hello.api` major and `instance_id` and reloads/resets.
 - App version: `objcreator.__version__` = `"2.0.0.dev0"` on v2 (set in M2).
-- History: `1.0` (2026-12-03) first issue. `1.1` (2026-12-07) additive: setting `use_fill`, `POST /os/pick-file`,
+- History: `1.2` (2026-12-07) additive, §19: settings `lean`, `budget_mb` 0 = no limit; job kind `analyse`;
+  `GET /assets/{id}/lean`; Asset fields `working_copy`, `lean_applied`. A 1.1 client keeps working (defaults: lean off,
+  2 MB budget). `1.0` (2026-12-03) first issue. `1.1` (2026-12-07) additive: setting `use_fill`, `POST /os/pick-file`,
   errors `411 length_required` / `507 insufficient_storage`. A 1.0 client keeps working against a 1.1 server
   (it omits `use_fill` and gets the default). Note for users, not for clients: the **default plan output** changes
   (no fill unless `use_fill`), see §4.4.
@@ -853,3 +859,72 @@ Checked against `objcreator/server/` and `objcreator/web/`. *todo* = added by th
 | `kind:"asis"` → `400` with `detail.hint` | *todo* (today generic `400 bad_request`) |
 | Upload progress via `XMLHttpRequest`, zip via temp file + `Content-Length` | implemented (spec text updated to match code) |
 | `xml_only` build (§10.4) | not implemented (optional) |
+| API 1.2 (§19): `lean`, `budget_mb` 0, kind `analyse`, `GET /assets/{id}/lean`, `working_copy`, full-res as-is | implemented (engine + server, main 2026-12-07); web UI controls *todo*. `API_VERSION` constant still `"1.0"` until the 1.1 rows above land (selftest asserts it) |
+
+---
+
+## 19. API 1.2: convert any file as-is, lossless clean, user budget (2026-12-07)
+
+Product rule: the goal is converting ANY 3D file into an Archicad object; shrinking is a feature, never forced.
+
+### 19.1 As-is keeps the full mesh; pre-decimation is a working copy
+
+- Files with more than 500 k triangles (`loaders.PREDECIMATE_FACES`) are still pre-decimated at load to a ~250 k
+  working copy (`loaders.WORK_FACES`): `asset.parts`, used for the preview GLB, the plan bake (2D always comes from the
+  working copy) and every Optimise level. Load time / RAM are unchanged.
+- **As-is 3D never uses the working copy.** `loaders.full_asset(asset)` gives the full-resolution meshes: kept at load
+  when the load job's settings are `mode:"asis"` (`asset.full_parts`, one extra copy), otherwise re-read from the
+  source file the first time an as-is fit / build / analyse needs them (job message `"loading full resolution"`, about
+  one load time). Switching mode therefore never needs a reload.
+- As-is `.gsm` text is streamed to disk (`gdl.write_library_xml`), so a multi-million-face mesh never exists as one
+  string. Expect a large `.gsm` (~200 B per textured triangle); `budget_mb` stays a warning threshold for as-is.
+- **Known limit (measured 2026-12-07):** a 2,867,200-face textured scan (~600 MB 3D script) makes Archicad 30's
+  `LP_XMLConverter` crash (`Symbol file write error (code -7003)`). The build job then fails with `compile_failed`
+  and a message naming the size ("too large for one Archicad object"). The threshold between 50 MB (works) and
+  600 MB (fails) is not yet measured; splitting the body into macro parts is the open follow-up.
+- `GET /fits/{id}/lod/1.glb` of an as-is fit on a reduced asset serves the working copy (same as `original.glb`).
+- Fit summary `src_faces` / build `src_faces` of an as-is fit on a reduced asset = full-resolution faces.
+- Asset summary adds:
+  `"working_copy":{"reduced":true,"source_faces":2867200,"full_loaded":true,"note":"decimated 2,867,200 -> 249,987 triangles (full resolution kept for as-is)"}`
+  and `"lean_applied":["parts"|"full"]`.
+
+### 19.2 Lean (lossless clean), `settings.lean`
+
+Never changes visible geometry or texture appearance (engine `objcreator/lean.py`, module docstring = full rules):
+- weld vertices with identical position + uv; drop faces with a repeated vertex or zero area, exact duplicate faces
+  with the same winding (opposite-winding back faces are kept), unreferenced vertices / uv;
+- drop parts provably hidden: bbox ≥ 0.5 mm inside a watertight, opaque (transparency 0, no Archicad surface) part and
+  every sampled vertex inside it. They would still have shown in a section cut through the container (report note);
+- merge identical materials, drop unused materials (mids of merged materials become `aliases`, `materials_rev` bumps);
+- textures: byte-identical files de-duplicated; JPEG metadata segments removed without re-encoding (EXIF kept when the
+  orientation is not 1, ICC kept unless sRGB); PNG text / time / EXIF / sRGB-ICC chunks removed, then `optimize`
+  re-encode only when the decoded pixels are identical and the file shrinks (≤ 2048 px; bigger ones are resampled by
+  the build anyway); textures no part maps with uv are dropped (they were never embedded);
+- GDL text: `", "` → `","`, no comments, no indentation (about 10–15 % of the 3D script).
+Applied to the stored asset by the first fit / build with `lean:true` (target `parts`; as-is on a reduced asset:
+target `full`), once per target. Because it is lossless it is not undone when `lean` is switched off again.
+
+### 19.3 LeanReport (`kind:"analyse"` result, `GET /assets/{id}/lean`)
+
+```json
+{"asset_id":"as_1a…","target":"full","mode":"asis","applied":false,
+ "counts":{"duplicate_vertices":0,"unreferenced_vertices":0,"degenerate_faces":0,"duplicate_faces":0,
+           "enclosed_parts":0,"enclosed_faces":0,"empty_parts":0,"duplicate_materials":0,"unused_materials":0,
+           "duplicate_textures":0,"unused_textures":0,"texture_metadata_bytes":0},
+ "parts_before":1,"parts_after":1,"faces_before":2867200,"faces_after":2867200,
+ "vertices_before":1618400,"vertices_after":1618400,
+ "gsm_bytes_before":598737453,"gsm_bytes_after":526708395,"gdl_compact_bytes":72029058,
+ "texture_bytes_before":16424705,"texture_bytes_after":16424705,
+ "textures":[{"name":"scan_8k.jpg","bytes":16424705,"bytes_after":16424705,"actions":[]}],
+ "notes":["…"]}
+```
+- `gsm_bytes_*`: estimated as-is (faithful) 3D script + fixed overhead (`simplify.mesh_bytes`, now within a few % of
+  the real text; plan lines excluded). Textures are separate files next to the `.gsm`, reported separately.
+- `mode` / `target` follow the request settings: `asis` on a reduced asset analyses the full-resolution meshes.
+- After an applied lean the cached report has `applied:true` and real texture sizes.
+
+### 19.4 Budget
+
+`budget_mb` 0 (or `null`) = no limit: Optimise skips the budget loop (Detailed = full faithful level, Medium / Simple
+at the set tolerances); as-is gets no size warning. Fit/Build summaries then carry `budget_bytes: 0`,
+`over_budget: false`. Default stays 2 MB. Engine: `Settings.budget_bytes` 0 / None, `Settings.has_budget`.

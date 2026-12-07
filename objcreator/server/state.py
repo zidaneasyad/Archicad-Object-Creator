@@ -34,6 +34,7 @@ class AssetRec:
     pending: list = field(default_factory=list)  # material edits queued while a job holds the asset
     glb_cache: dict = field(default_factory=dict)
     cache_lock: Any = field(default_factory=threading.RLock)
+    lean_report: Any = None                      # last LeanReport dict (job kind "analyse" or applied lean)
 
     def resolve_mid(self, mid: str) -> int:
         mid = self.aliases.get(mid, mid)
@@ -201,21 +202,25 @@ class State:
         rec.mids = [f"m{i}" for i in range(len(rec.asset.materials))]
 
     @staticmethod
-    def remap_after_fit(rec: AssetRec, part_mids: list[str], obj_mid: dict):
-        """merge_duplicate_materials may have shrunk asset.materials: follow object identity, alias merged-away mids."""
+    def remap_after_fit(rec: AssetRec, part_mids: list, obj_mid: dict):
+        """merge_duplicate_materials / lean may have shrunk asset.materials (merged, unused dropped) or dropped parts:
+        follow object identity, alias merged-away mids. part_mids: [(part, mid)] from mid_snapshot."""
         new = [obj_mid.get(id(m)) for m in rec.asset.materials]
         if any(x is None for x in new):                      # unknown object: keep positional mids where possible
             new = [x or (rec.mids[i] if i < len(rec.mids) else f"m{i}") for i, x in enumerate(new)]
-        for p, old in zip(rec.asset.parts, part_mids):
+        alive = {id(p) for p in rec.asset.parts}
+        for p, old in part_mids:
+            if id(p) not in alive:                           # part dropped (lean: hidden shell)
+                continue
             surv = new[p.material] if p.material < len(new) else old
             if surv != old:
                 rec.aliases[old] = surv
         rec.mids = new
 
     @staticmethod
-    def mid_snapshot(rec: AssetRec) -> tuple[list[str], dict]:
+    def mid_snapshot(rec: AssetRec) -> tuple[list, dict]:
         obj_mid = {id(m): rec.mids[i] for i, m in enumerate(rec.asset.materials) if i < len(rec.mids)}
-        part_mids = [rec.mids[p.material] if p.material < len(rec.mids) else "m0" for p in rec.asset.parts]
+        part_mids = [(p, rec.mids[p.material] if p.material < len(rec.mids) else "m0") for p in rec.asset.parts]
         return part_mids, obj_mid
 
     # ---- cleanup
@@ -237,8 +242,12 @@ def asset_summary(rec: AssetRec) -> dict:
                    "url": f"/api/v1/assets/{rec.asset_id}/textures/{mid}"}
         mats.append({"mid": mid, "name": m.name, "color": [float(c) for c in m.color[:3]],
                      "transparency": float(m.transparency), "texture": tex, "source_of_colour": m.source_of_colour})
+    reduced = bool(a.__dict__.get("_decimated"))
     return {"asset_id": rec.asset_id, "source": {"name": rec.source_name, "path": rec.source_path},
             "parts": len(a.parts), "faces": faces, "extents_mm": [round(x, 1) for x in ext],
+            "working_copy": {"reduced": reduced, "source_faces": int(a.__dict__.get("full_faces", faces)),
+                             "full_loaded": a.full_parts is not None, "note": a.__dict__.get("load_note", "")},
+            "lean_applied": sorted(a.__dict__.get("lean_applied", set())),
             "detected": {"unit": a.unit_guess, "up": a.up_guess, "note": a.__dict__.get("unit_note", "")},
             "scene_warning": bool(faces > 300000 or max(ext) / 1000.0 > 3 or len(a.parts) > 100),
             "default_name": rec.default_name, "materials": mats, "aliases": dict(rec.aliases),
