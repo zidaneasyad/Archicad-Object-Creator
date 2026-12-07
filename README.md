@@ -34,7 +34,9 @@ Object Creator drops the junk, builds 3 LODs with a textured Detailed level and 
   layers or display colours; optional Archicad surface per material.
 - **Native-like settings:** 2D representation (fill, pens), floor plan display (Projected / Symbolic, projection
   range, overhead line style, cut height), 3D representation (smooth edges, face edges), grouped like Archicad's own objects.
-- **Budget aware:** hard 2 MB `.gsm` limit; hybrid fitting picks the cheapest of prism / box / decimated mesh per part.
+- **Convert as-is or Optimise:** as-is keeps every face and full-resolution textures; Optimise fits a **size limit you set** (default 2 MB, or no limit), picking the cheapest of prism / box / decimated mesh per part.
+- **Lossless clean:** removes duplicate faces, hidden inner parts, duplicate materials and file metadata without changing what you see; the app offers it when it saves 10 % or more.
+- **Large scans:** 200 MB+ OBJ/GLB load in under a minute (streaming reader); a too-big-for-Archicad as-is object is caught with a clear warning.
 - **Send to Archicad:** embeds the `.gsm` (and textures) into the library of the open project via
   [Tapir](https://github.com/ENZYME-APD/tapir-archicad-automation), with versioned names so nothing is overwritten.
 - Live side-by-side preview (original vs optimised), Top/Front/Side/Iso views, deviation heatmap.
@@ -135,7 +137,7 @@ Environment variables: `OC_LPXML` (path to `LP_XMLConverter`), `OC_AC_PORT` (pre
 - v2 has no *Show fill* switch in the browser yet; set **Show Fill** on the object in Archicad.
 - The macOS builds are CI-built and untested on real hardware; on Mac prefer the one-click installer (v2) or the Tapir palette.
 - Archicad 30 only.
-- The 2 MB library budget squeezes the Detailed level of very dense models (it is decimated just enough, with a warning).
+- One Archicad object can't be arbitrarily large: Archicad's converter fails on very big as-is objects (seen at ~600 MB of GDL; ~50 MB works). Use the lossless clean or Optimise.
 - Verification of `GLOB_CONTEXT`-driven detail switching and fill rendering inside Archicad is still pending.
 - `.skp` (SketchUp) is not supported; export to OBJ/glTF/FBX first.
 - Unit auto-correction is a heuristic (e.g. a file declared mm whose size implies cm); always verify the size.

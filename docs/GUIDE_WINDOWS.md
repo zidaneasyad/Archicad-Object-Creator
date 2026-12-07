@@ -50,8 +50,9 @@ The Start-menu and desktop shortcuts made by option C open with a normal double-
 2. Click **Open...** (or drag your file into the page) and pick your 3D file: OBJ, FBX, GLB/glTF, 3DM, IFC, STL, DAE and more.
 3. Check the size. The *Detected* line shows the guessed unit. If the object looks huge or tiny, change **Unit**.
 4. Choose what you want to do:
-   - **Convert as-is**: a faithful copy. Nothing is simplified and there is no size limit. Best when you want your model exactly as it is. A very large file only gives a warning.
-   - **Optimise**: makes the object light enough for a library part (2 MB limit) with three detail levels (Detailed, Medium, Simple). Best for objects you will place many times. The deviation view shows where the simplified version differs from the original.
+   - **Convert as-is**: a faithful copy. The 3D mesh is never simplified and textures keep their full resolution (switch off **Keep full-resolution textures** to make them smaller). For very large scans the 2D plan is made from a lighter copy; the 3D stays complete. If the model is too big for one Archicad object (roughly over 100 MB), the app warns you and offers a lossless clean or **Optimise** instead.
+   - **Optimise**: makes the object lighter with three detail levels (Detailed, Medium, Simple), within the **Size limit (MB)** you set (default 2 MB; tick **No limit** to turn it off). Best for objects you will place many times. The deviation view shows where the simplified version differs from the original.
+   - **Lossless clean** (both modes): after loading, if your file carries junk (duplicate faces, hidden parts inside other parts, duplicate materials, image metadata), the app asks *"You can shrink this object from X MB to Y MB without losing any detail. Proceed?"*. **Yes, clean it** removes only what cannot be seen; **No, keep everything** leaves the file untouched. You can also switch **Lossless clean** on or off in the settings.
 5. Look at the three views to check the result: 3D, the 2D floor-plan symbol and the materials.
    The 2D symbol has **no fill** by default (outline and inner lines only). To get a fill, place the object in Archicad, open the object's settings and switch on **Show Fill** under *2D Representation*.
 
@@ -90,7 +91,8 @@ When you are done, just close the browser tab. The program stops by itself after
 - **Save .gsm cannot find the converter:** Archicad 30 must be installed on this PC (running is not needed). If it is in an unusual place, set the environment variable `OC_LPXML` to the full path of `LP_XMLConverter.exe`.
 - **Option B: the exe will not start or a DLL is missing:** the exe was moved out of its folder. Keep `_internal` beside it.
 - **Object is huge or tiny:** change **Unit** (and check **Up axis**).
-- **Warning that the file is too big (Optimise):** very dense models are simplified to fit 2 MB. Use **Convert as-is** to keep everything, or remove parts you do not need.
+- **"Too big for one Archicad object" (Convert as-is):** Archicad cannot compile a single object of that size. Accept the lossless clean if offered, or click **Switch to Optimise** (raise the **Size limit** if you want more detail).
+- **Optimise result looks too simple:** raise the **Size limit (MB)** or tick **No limit**.
 - **Large scans (100-300 MB) load slowly:** this is normal; the first load can take a few minutes and needs free memory (about 3-4x the file size). Close other heavy programs, wait for the progress bar, and use **Optimise** rather than **Convert as-is** so the object stays small enough for Archicad.
 - **The 2D symbol has no fill:** this is the default. See step 5 of *Using the app*.
 - **Textures look white:** check the unit first, then the materials list.
