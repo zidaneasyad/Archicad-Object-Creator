@@ -10,28 +10,28 @@ Mac colleagues: see the [Mac guide](GUIDE_MAC.md). It has the same sections in t
 - For **Send to Archicad** only: Archicad 30 running with a project open, and the free
   [Tapir add-on](https://github.com/ENZYME-APD/tapir-archicad-automation).
 - Internet for the first install (a few hundred MB).
-- You do **not** need to install Python or anything else yourself, and you do not need administrator rights.
+- **Python 3.12** only for option A (Tapir palette script). Options B and C need no Python install and no administrator rights.
 
 ## Install
 
-Pick one. **A is the easiest and recommended.**
+Pick one. **A (Tapir palette script) is recommended** if you use Tapir. **B** is a ready-made app to download if you do not want to install Python.
 
-### A. One-click installer (recommended)
-1. Download `ObjectCreator-Windows.bat` from the [install folder of this repository](../install/) (open the file, click the download button).
-2. Double-click it in your **Downloads** folder. If Windows warns you, see *First open* below.
-3. A black window opens and shows the steps. It installs a small helper called *uv*, a private Python 3.12 and the libraries, then adds **Object Creator** to the Start menu and the desktop. The first time takes about 5-10 minutes. It changes nothing else on your PC.
-4. When it says **Done**, press any key. Start **Object Creator** from the Start menu or the desktop icon.
+### A. Archicad Tapir palette script (recommended)
+Start Object Creator from inside Archicad with one click. It installs itself the first time and updates itself after that.
+1. Install **Python 3.12** from <https://www.python.org/downloads/> and the Tapir add-on for Archicad 30. Restart Archicad.
+2. Download `tapir/ObjectCreator_Tapir.py` from this repository and copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose Python 3.12.
+3. In Archicad click **ObjectCreator_Tapir** in the Tapir palette. The first run takes 5-10 minutes (a dialog tells you). After that, your browser opens Object Creator in a few seconds and the script updates the app by itself.
 
-### B. Prebuilt download
+### B. Downloadable app (.exe), no Python needed
 1. Open the [Releases](../../../releases) page and download `ObjectCreator-windows-x64.zip`.
 2. Right-click the zip > **Extract All...** to a folder such as `C:\Tools\ObjectCreator`.
 3. Open the folder and double-click **ObjectCreator.exe**. Keep the `_internal` folder next to it; do not move the exe alone.
 
-### C. Archicad Tapir palette script
-Use this if you want to start Object Creator from inside Archicad.
-1. Install **Python 3.12** from <https://www.python.org/downloads/> and the Tapir add-on for Archicad 30. Restart Archicad.
-2. Download `tapir/ObjectCreator_Tapir.py` from this repository and copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose Python 3.12.
-3. In Archicad click **ObjectCreator_Tapir** in the Tapir palette. The first run takes 5-10 minutes (a dialog tells you). After that, your browser opens Object Creator in a few seconds and the script updates the app by itself.
+### C. One-click installer
+1. Download `ObjectCreator-Windows.bat` from the [install folder of this repository](../install/) (open the file, click the download button).
+2. Double-click it in your **Downloads** folder. If Windows warns you, see *First open* below.
+3. A black window opens and shows the steps. It installs a small helper called *uv*, a private Python 3.12 and the libraries, then adds **Object Creator** to the Start menu and the desktop. The first time takes about 5-10 minutes. It changes nothing else on your PC.
+4. When it says **Done**, press any key. Start **Object Creator** from the Start menu or the desktop icon.
 
 ## First open
 
@@ -40,7 +40,7 @@ Windows warns about programs it does not know. Object Creator is safe, but it is
 2. Click **Run anyway**.
 3. If the file is blocked completely: right-click it > **Properties**, tick **Unblock** at the bottom, click **OK**, and open it again.
 
-The Start-menu and desktop shortcuts made by option A open with a normal double-click, no warning.
+The Start-menu and desktop shortcuts made by option C open with a normal double-click, no warning.
 
 ## Using the app
 
@@ -71,14 +71,14 @@ The Start-menu and desktop shortcuts made by option A open with a normal double-
 When you are done, just close the browser tab. The program stops by itself after about 10 minutes.
 
 ## Update
-- **Option A:** double-click `ObjectCreator-Windows.bat` again. It keeps your Python and only updates the app and the libraries, and takes a minute or two.
+- **Option C:** double-click `ObjectCreator-Windows.bat` again. It keeps your Python and only updates the app and the libraries, and takes a minute or two.
 - **Option B:** download the new zip from Releases and replace the folder.
-- **Option C:** nothing to do, the script updates itself when a new version is published.
+- **Option A:** nothing to do, the script updates itself when a new version is published.
 - A specific version can be installed by running the installer from a Command Prompt with the version name, for example `ObjectCreator-Windows.bat v2.0.0`.
 
 ## Uninstall
 1. Delete the **Object Creator** shortcuts from the Start menu (right-click > Uninstall/Delete) and from the desktop. (Option B: delete the folder you extracted.)
-2. Delete the folder `%LOCALAPPDATA%\ObjectCreator` (paste it into the Explorer address bar). It holds the private Python, the libraries and the app. (Option C keeps its files in the same folder.)
+2. Delete the folder `%LOCALAPPDATA%\ObjectCreator` (paste it into the Explorer address bar). It holds the private Python, the libraries and the app. (Option A keeps its files in the same folder.)
 3. Optional: delete `%USERPROFILE%\.objcreator` (settings and logs).
 4. Your objects in `%USERPROFILE%\ObjectCreator_out` and in Archicad stay. Delete them yourself if you want.
 

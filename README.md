@@ -1,7 +1,7 @@
 # Archicad Object Creator
 
 **Two versions:** **v2** (browser app, recommended) and **v1** (Qt desktop app). See [Which version?](#which-version).
-Step-by-step guides, v2: [macOS](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_MAC.md) | [Windows](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_WINDOWS.md) ·
+Step-by-step guides, v2: [macOS](docs/GUIDE_MAC.md) | [Windows](docs/GUIDE_WINDOWS.md) ·
 v1: [macOS](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_MAC.md) | [Windows](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_WINDOWS.md)
 
 *Developed by Zidane Asyad as part of R&D on AI in architecture workflows at
@@ -50,8 +50,8 @@ They differ in the window you work in and how you install them.
 | Modes | **Convert as-is** (faithful, no size limit) and **Optimise** (3 LODs, 2 MB budget) | Optimise only |
 | Without Archicad/Tapir | **Save .gsm** to a folder or download a zip, always available | Build GSM to the output folder |
 | Install size | Small (no Qt/VTK) | ~650-700 MB (v1.1.0) |
-| Install | One-click installer (Mac and Windows), Release zip, or Tapir palette | Tapir palette, or Release zip |
-| Where | Branch [`v2`](https://github.com/zidaneasyad/Archicad-Object-Creator/tree/v2), release `v2.0.0` when published | Branch [`v1`](https://github.com/zidaneasyad/Archicad-Object-Creator/tree/v1), releases `v1.0.1`, `v1.1.0` |
+| Install | Tapir palette script, downloadable `.exe`/`.app`, or one-click installer | Tapir palette, or Release zip |
+| Where | Branch `main` (this one), release `v2.0.0` when published | Branch [`v1`](https://github.com/zidaneasyad/Archicad-Object-Creator/tree/v1), releases `v1.0.1`, `v1.1.0` |
 | Status | New; being tested (see *Known limits*) | Stable |
 
 Both have the 2D plan **without fill** by default; switch on **Show Fill** in the object's settings in Archicad.
@@ -65,18 +65,15 @@ Both have the 2D plan **without fill** by default; switch on **Show Fill** in th
 
 ## Installation: v2 (browser app)
 
-No admin rights, and you don't need to install Python yourself.
-
 | | macOS 14+ (Apple Silicon / Intel) | Windows 10/11 x64 |
 |---|---|---|
-| **A. One-click installer (recommended)** | [`ObjectCreator-Mac.command`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/install/ObjectCreator-Mac.command), **right-click > Open**. Installs uv + Python 3.12 + the app, adds `~/Applications/Object Creator.app` | [`ObjectCreator-Windows.bat`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/install/ObjectCreator-Windows.bat), double-click. Installs uv + Python 3.12 + the app, adds Start-menu and desktop shortcuts |
-| **B. Prebuilt download** | macOS zip from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases) (unsigned: right-click > Open) | `ObjectCreator-windows-x64.zip` from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases) (SmartScreen: More info > Run anyway) |
-| **C. Archicad Tapir palette** | [`tapir/ObjectCreator_Tapir.py`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/tapir/ObjectCreator_Tapir.py) (needs Python 3.12) | same file (needs Python 3.12) |
-| **Step-by-step guide** | [GUIDE_MAC.md](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_MAC.md) | [GUIDE_WINDOWS.md](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_WINDOWS.md) |
+| **A. Tapir palette script (recommended)** | [`tapir/ObjectCreator_Tapir.py`](tapir/ObjectCreator_Tapir.py) into Tapir's scripts folder, click it in the Tapir palette. Needs Python 3.12. Installs itself on first run, updates itself after | same file, same steps. Needs Python 3.12 |
+| **B. Downloadable app (no Python)** | `ObjectCreator-macos-arm64.zip` from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases): unzip, right-click > Open the first time | `ObjectCreator-windows-x64.zip` from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases): unzip, run `ObjectCreator.exe` (keep `_internal` next to it; SmartScreen: More info > Run anyway) |
+| **C. One-click installer** | [`install/ObjectCreator-Mac.command`](install/ObjectCreator-Mac.command), right-click > Open. Installs uv + Python 3.12 + the app, adds `~/Applications/Object Creator.app` | [`install/ObjectCreator-Windows.bat`](install/ObjectCreator-Windows.bat), double-click. Adds Start-menu and desktop shortcuts |
+| **Step-by-step guide** | [docs/GUIDE_MAC.md](docs/GUIDE_MAC.md) | [docs/GUIDE_WINDOWS.md](docs/GUIDE_WINDOWS.md) |
 
-Running the installer again updates the app. The installers and the Tapir script install branch `v2` by default.
-To install another branch or tag, run `bash ObjectCreator-Mac.command <branch-or-tag>` or
-`ObjectCreator-Windows.bat <branch-or-tag>` from a terminal (or set `OC_REF`).
+The Tapir script and the installers install branch `main`. To install another branch or tag, set `OC_REF`
+(or pass it to the installer: `ObjectCreator-Windows.bat v1.1.0`).
 
 ## Installation: v1 (desktop app)
 

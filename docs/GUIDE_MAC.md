@@ -10,28 +10,28 @@ Windows colleagues: see the [Windows guide](GUIDE_WINDOWS.md). It has the same s
 - For **Send to Archicad** only: Archicad 30 running with a project open, and the free
   [Tapir add-on](https://github.com/ENZYME-APD/tapir-archicad-automation).
 - Internet for the first install (a few hundred MB).
-- You do **not** need to install Python or anything else yourself.
+- **Python 3.12** only for option A (Tapir palette script). Options B and C need no Python install and no administrator rights.
 
 ## Install
 
-Pick one. **A is the easiest and recommended.**
+Pick one. **A (Tapir palette script) is recommended** if you use Tapir. **B** is a ready-made app to download if you do not want to install Python.
 
-### A. One-click installer (recommended)
-1. Download `ObjectCreator-Mac.command` from the [install folder of this repository](../install/) (open the file, click the download button).
-2. Open the **Downloads** folder and **right-click the file > Open**, then click **Open** in the question that appears (see *First open* below).
-3. A Terminal window opens and shows the steps. It installs a small helper called *uv*, a private Python 3.12 and the libraries, then puts **Object Creator** in the *Applications* folder inside your home folder (`~/Applications`). The first time takes about 5-10 minutes. It needs no administrator password and changes nothing else on your Mac.
-4. When it says **Done**, press Enter and close Terminal. Find **Object Creator** with Spotlight (Cmd+Space) or in `~/Applications`, and drag it to the Dock if you like.
+### A. Archicad Tapir palette script (recommended)
+Start Object Creator from inside Archicad with one click. It installs itself the first time and updates itself after that.
+1. Install **Python 3.12** from <https://www.python.org/downloads/> and the Tapir add-on for Archicad 30. Restart Archicad.
+2. Download `tapir/ObjectCreator_Tapir.py` from this repository and copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose `python3.12`.
+3. In Archicad click **ObjectCreator_Tapir** in the Tapir palette. The first run takes 5-10 minutes (a dialog tells you). After that, your browser opens Object Creator in a few seconds and the script updates the app by itself.
 
-### B. Prebuilt download
+### B. Downloadable app (.app), no Python needed
 1. Open the [Releases](../../../releases) page and download the macOS zip.
 2. Double-click the zip to unzip it, and drag **ObjectCreator.app** to Applications.
 3. Open it the first time as described in *First open* below.
 
-### C. Archicad Tapir palette script
-Use this if you want to start Object Creator from inside Archicad.
-1. Install **Python 3.12** from <https://www.python.org/downloads/> and the Tapir add-on for Archicad 30. Restart Archicad.
-2. Download `tapir/ObjectCreator_Tapir.py` from this repository and copy it into Tapir's scripts folder. If Tapir asks which Python to use, choose `python3.12`.
-3. In Archicad click **ObjectCreator_Tapir** in the Tapir palette. The first run takes 5-10 minutes (a dialog tells you). After that, your browser opens Object Creator in a few seconds and the script updates the app by itself.
+### C. One-click installer
+1. Download `ObjectCreator-Mac.command` from the [install folder of this repository](../install/) (open the file, click the download button).
+2. Open the **Downloads** folder and **right-click the file > Open**, then click **Open** in the question that appears (see *First open* below).
+3. A Terminal window opens and shows the steps. It installs a small helper called *uv*, a private Python 3.12 and the libraries, then puts **Object Creator** in the *Applications* folder inside your home folder (`~/Applications`). The first time takes about 5-10 minutes. It needs no administrator password and changes nothing else on your Mac.
+4. When it says **Done**, press Enter and close Terminal. Find **Object Creator** with Spotlight (Cmd+Space) or in `~/Applications`, and drag it to the Dock if you like.
 
 ## First open
 
@@ -40,7 +40,7 @@ Apple warns about apps that do not come from the App Store. Object Creator is sa
 2. In the dialog click **Open**.
 3. If there is no Open button: **System Settings > Privacy & Security**, scroll down to the message about Object Creator and click **Open Anyway**.
 
-The launcher made by option A (`~/Applications/Object Creator.app`) opens with a normal double-click, no warning.
+The launcher made by option C (`~/Applications/Object Creator.app`) opens with a normal double-click, no warning.
 
 ## Using the app
 
@@ -71,14 +71,14 @@ The launcher made by option A (`~/Applications/Object Creator.app`) opens with a
 When you are done, just close the browser tab. The program stops by itself after about 10 minutes.
 
 ## Update
-- **Option A:** run `ObjectCreator-Mac.command` again (right-click > Open). It keeps your Python and only updates the app and the libraries, and takes a minute or two.
+- **Option C:** run `ObjectCreator-Mac.command` again (right-click > Open). It keeps your Python and only updates the app and the libraries, and takes a minute or two.
 - **Option B:** download the new zip from Releases and replace the app.
-- **Option C:** nothing to do, the script updates itself when a new version is published.
+- **Option A:** nothing to do, the script updates itself when a new version is published.
 - A specific version can be installed from Terminal, for example `bash ~/Downloads/ObjectCreator-Mac.command v2.0.0`.
 
 ## Uninstall
 1. Drag `~/Applications/Object Creator.app` to the Trash (option B: the app you dragged to Applications).
-2. In Finder choose **Go > Go to Folder...** and type `~/.objcreator`, then delete that folder. It holds the private Python, the libraries and the logs. This is the only place the installer put files besides the app. (Option C keeps its files in `~/Library/Application Support/ObjectCreator`; delete that folder too.)
+2. In Finder choose **Go > Go to Folder...** and type `~/.objcreator`, then delete that folder. It holds the private Python, the libraries and the logs. This is the only place the installer put files besides the app. (Option A keeps its files in `~/Library/Application Support/ObjectCreator`; delete that folder too.)
 3. Your objects in `~/ObjectCreator_out` and in Archicad stay. Delete them yourself if you want.
 
 ## Troubleshooting
