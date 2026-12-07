@@ -71,18 +71,14 @@ python -m objcreator             # optional: python -m objcreator path/to/file.g
 
 ## Usage
 
-1. **Open...** a 3D file. The window shows the original and the optimised result side by side.
-2. Check **Unit / Up axis / Rotate Z** in the import settings. *Detected* shows what was guessed (a wrong unit is the
-   usual cause of a huge or tiny object).
-3. Choose the default **Detail level** and the Medium tolerance. Optional: *Faithful 2D && sections*, Simple tolerance factor.
-4. *More options*: plan quality (Full / Compressed), plan display, projection, fills and pens, edge options.
-5. Check the **Materials** list (colour or texture per material).
-6. Set the **Archicad name** (library part name; default = file name).
-7. **Build GSM** writes the `.gsm` to the output folder (default `~/ObjectCreator_out`). Read the NOTES box for budget warnings.
-8. **Send to Archicad** embeds it into the open project's library (it does not place it). Then pick it in Archicad's
-   **Object tool** library list and click to place.
+1. Start **Object Creator**. It opens in your browser; the chip at the top shows whether Archicad is connected (click it to rescan).
+2. **Open...** (or drag in) a 3D file. Check **Unit / Up axis** if the object looks huge or tiny.
+3. Pick a mode: **Convert as-is** (faithful, no size limit) or **Optimise** (three detail levels, 2 MB budget, deviation view).
+4. Check the 3D view, the 2D plan symbol (no fill by default; tick **Show fill** to add one) and the **Materials** list.
+5. Set the **Archicad name**, then **Save .gsm...** (default `~/ObjectCreator_out`, always available) or **Send to Archicad**
+   (embeds it in the open project's library; it does not place it). Place it with Archicad's **Object tool**.
 
-The chip in the header shows the Archicad connection; click it to rescan.
+Full walkthrough with screenshots: [Mac guide](docs/GUIDE_MAC.md) · [Windows guide](docs/GUIDE_WINDOWS.md).
 
 ## Settings reference
 

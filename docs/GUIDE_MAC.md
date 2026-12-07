@@ -53,6 +53,7 @@ The launcher made by option A (`~/Applications/Object Creator.app`) opens with a
    - **Convert as-is**: a faithful copy. Nothing is simplified and there is no size limit. Best when you want your model exactly as it is. A very large file only gives a warning.
    - **Optimise**: makes the object light enough for a library part (2 MB limit) with three detail levels (Detailed, Medium, Simple). Best for objects you will place many times. The deviation view shows where the simplified version differs from the original.
 5. Look at the three views to check the result: 3D, the 2D floor-plan symbol and the materials.
+   The 2D symbol has **no fill** by default (outline and inner lines only). To get a fill, tick **Show fill**, or later in Archicad open the object's settings and switch on **Show Fill** under *2D Representation*.
 
    | 3D, with the deviation view | 2D floor-plan symbol |
    |---|---|
@@ -89,6 +90,8 @@ When you are done, just close the browser tab. The program stops by itself after
 - **Save .gsm cannot find the converter:** Archicad 30 must be installed on this Mac (running is not needed). If it is in an unusual place, set the environment variable `OC_LPXML` to the full path of `LP_XMLConverter`.
 - **Object is huge or tiny:** change **Unit** (and check **Up axis**).
 - **Warning that the file is too big (Optimise):** very dense models are simplified to fit 2 MB. Use **Convert as-is** to keep everything, or remove parts you do not need.
+- **Large scans (100-300 MB) load slowly:** this is normal; the first load can take a few minutes and needs free memory (about 3-4x the file size). Close other heavy programs, wait for the progress bar, and use **Optimise** rather than **Convert as-is** so the object stays small enough for Archicad.
+- **The 2D symbol has no fill:** this is the default. See step 5 of *Using the app*.
 - **Textures look white:** check the unit first, then the materials list.
 - **Tapir script stops at start:** install Python 3.12 from python.org and run it again. Python 3.11 is not enough.
 - Still stuck: attach `~/.objcreator/app.log` and `~/.objcreator/server.log` to an issue on GitHub.
