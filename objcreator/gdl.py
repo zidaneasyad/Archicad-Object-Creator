@@ -465,6 +465,9 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     bb_lo = np.min([m.bounds[0] for m in _ms], 0)
     bb_hi = np.max([m.bounds[1] for m in _ms], 0)
     ext = bb_hi - bb_lo
+    # original extents as literals (guarded: a flat axis uses 1) -> script scale = param / original
+    a0, b0, z0 = (float(v) if float(v) > 1e-6 else 1.0 for v in ext)
+    sc3 = ["_kx = A / " + f(a0), "_ky = B / " + f(b0), "_kz = ZZYZX / " + f(z0), "MUL _kx, _ky, _kz"]
     used = sorted({ft.material for ft in allf if 0 <= ft.material < len(asset.materials)})
     if not used:
         used = [0]
@@ -496,18 +499,31 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     def mv(n, textured):                              # textured material only where the body has uv
         return f"_m{n:02d}" if textured or n not in textured_slots else f"_m{n:02d}c"
 
+    # editable stretch hotspots (outside MUL, scaled positions): A along x, B along y, ZZYZX along z
+    xl, xh = f(bb_lo[0]) + " * _kx", f(bb_hi[0]) + " * _kx"
+    yl, yh = f(bb_lo[1]) + " * _ky", f(bb_hi[1]) + " * _ky"
+    zl, zh = f(bb_lo[2]) + " * _kz", f(bb_hi[2]) + " * _kz"
+    edit3 = [f"HOTSPOT {xl}, {yl}, {zl}, 1, A, 1 + 128", f"HOTSPOT {xh}, {yl}, {zl}, 2, A, 2",
+             f"HOTSPOT {xl} - 1, {yl}, {zl}, 3, A, 3",
+             f"HOTSPOT {xl}, {yl}, {zl}, 4, B, 1 + 128", f"HOTSPOT {xl}, {yh}, {zl}, 5, B, 2",
+             f"HOTSPOT {xl}, {yl} - 1, {zl}, 6, B, 3",
+             f"HOTSPOT {xl}, {yl}, {zl}, 7, ZZYZX, 1 + 128", f"HOTSPOT {xl}, {yl}, {zh}, 8, ZZYZX, 2",
+             f"HOTSPOT {xl}, {yl}, {zl} - 1, 9, ZZYZX, 3"]
     hot = [f"HOTSPOT {f(x)}, {f(y)}, {f(z)}" for x in (bb_lo[0], bb_hi[0]) for y in (bb_lo[1], bb_hi[1])
            for z in (bb_lo[2], bb_hi[2])]
-    blk = [f"ADD {f(bb_lo[0])}, {f(bb_lo[1])}, {f(bb_lo[2])}", "BLOCK A, B, ZZYZX", "DEL 1"]
+    blk = [f"ADD {f(bb_lo[0])}, {f(bb_lo[1])}, {f(bb_lo[2])}", f"BLOCK {f(ext[0])}, {f(ext[1])}, {f(ext[2])}", "DEL 1"]   # inside MUL: original size
     if lods is None and asis:
+        s3 += sc3
         s3 += _body(allf, slot, tex_slot_for, mv, tex_wh)
-        s3 += hot
+        s3 += hot + ["DEL 1"] + edit3
     elif lods is None:
-        s3 += ["IF iDetLevel3D = 2 THEN", "  MATERIAL _m00"] + ["  " + b for b in blk] + ["  END", "ENDIF"]
+        s3 += sc3
+        s3 += ["IF iDetLevel3D = 2 THEN", "  MATERIAL _m00"] + ["  " + b for b in blk] + ["  DEL 1"] + edit3 + ["  END", "ENDIF"]
         s3 += _body(allf, slot, tex_slot_for, mv, tex_wh)
-        s3 += hot
+        s3 += hot + ["DEL 1"] + edit3
     else:
         ctx = " OR ".join(f"GLOB_CONTEXT = {c}" for c in FAITHFUL_CONTEXTS)
+        s3 += sc3
         s3 += ["_lod = iDetLevel3D",
                "IF _lod < 1 THEN",                       # Auto: by drawing scale (1:50 and finer Detailed)
                "  _lod = 3",
@@ -525,7 +541,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
                "  IF _lod = 2 THEN GOSUB 200",
                "  IF _lod = 3 THEN GOSUB 300",
                "ENDIF"]
-        s3 += hot
+        s3 += hot + ["DEL 1"] + edit3
         s3 += ["END", "", "100:  ! ---- Detailed (faithful mesh)"]
         s3 += _body(lods.detailed, slot, tex_slot_for, mv, tex_wh)
         s3 += ["RETURN", "", f"200:  ! ---- Medium (hybrid {f(lods.tol_medium_mm)} mm)"]
@@ -551,6 +567,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
 
     cond = "iPlanDisplay = 1 OR NOT(bFaithful2D)" if lods is not None else "iPlanDisplay = 1"
     s2 = [f"IF {cond} THEN", "  PEN gs_cont_pen", "  PROJECT2 3, 270, 2", "ELSE",
+          f"  MUL2 A / {f(a0)}, B / {f(b0)}",              # baked plan is at original size; PROJECT2 is already scaled by the 3D script
           "  IF gs_use_fill THEN", "    FILL gs_fill_type"]
     s2 += ["  " + fill_region(rg) for rg in (plan.fills or [])]
     s2 += ["  ENDIF"]
@@ -574,16 +591,25 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
                     st = ", ".join(f"{f(x)}, {f(y)}, {1 if k < len(p) - 1 else 0}" for k, (x, y) in enumerate(p))
                     s2.append(f"    POLY2_ {len(p)}, 1, " + st)
         s2 += ["    LINE_TYPE 1", "  ENDIF"]
-    s2 += ["  PEN gs_cont_pen"] + [poly(p) for p in plan.outline] + ["ENDIF"]
-    s2 += ["IF bHotspotBBox THEN"] + [f"  HOTSPOT2 {f(x)}, {f(y)}" for x in (bb_lo[0], bb_hi[0]) for y in (bb_lo[1], bb_hi[1])] + ["ENDIF"]
+    s2 += ["  PEN gs_cont_pen"] + [poly(p) for p in plan.outline]
+    s2 += ["  DEL 1", "ENDIF"]
+    ka, kb = "A / " + f(a0), "B / " + f(b0)
+    s2 += ["IF bHotspotBBox THEN"] + [f"  HOTSPOT2 {f(x)} * {ka}, {f(y)} * {kb}" for x in (bb_lo[0], bb_hi[0])
+                                      for y in (bb_lo[1], bb_hi[1])] + ["ENDIF"]
+    s2 += [f"HOTSPOT2 {f(bb_lo[0])} * {ka}, {f(bb_lo[1])} * {kb}, 1, A, 1 + 128",
+           f"HOTSPOT2 {f(bb_hi[0])} * {ka}, {f(bb_lo[1])} * {kb}, 2, A, 2",
+           f"HOTSPOT2 {f(bb_lo[0])} * {ka} - 1, {f(bb_lo[1])} * {kb}, 3, A, 3",
+           f"HOTSPOT2 {f(bb_lo[0])} * {ka}, {f(bb_lo[1])} * {kb}, 4, B, 1 + 128",
+           f"HOTSPOT2 {f(bb_lo[0])} * {ka}, {f(bb_hi[1])} * {kb}, 5, B, 2",
+           f"HOTSPOT2 {f(bb_lo[0])} * {ka}, {f(bb_lo[1])} * {kb} - 1, 6, B, 3"]
 
     def title(name, desc):
         return f'<Title Name="{name}"><Description>{_cd(chr(34) + desc + chr(34))}</Description></Title>'
 
     lod0 = int(s.lod_default) if int(s.lod_default) in LOD_NAMES else 2
     plist = [
-        _param("Length", "A", "Width", f(ext[0])), _param("Length", "B", "Depth", f(ext[1])),
-        _param("Length", "ZZYZX", "Height", f(ext[2])),
+        _param("Length", "A", "Width", f(a0)), _param("Length", "B", "Depth", f(b0)),
+        _param("Length", "ZZYZX", "Height", f(z0)),
         title("gs_t2d", "2D Representation"),
         _param("Boolean", "gs_use_fill", "Show Fill", "1" if s.use_fill else "0"),
         _param("FillPattern", "gs_fill_type", "Fill Type", str(int(s.fill_type))),
@@ -625,7 +651,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
 <Ancestry SectVersion="1" SectionFlags="0" SubIdent="0" Template="false"><MainGUID>{s.subtype_guid}</MainGUID></Ancestry>
 <CalledMacros SectVersion="2" SectionFlags="0" SubIdent="0"></CalledMacros>
 <ParamSection SectVersion="27" SectionFlags="0" SubIdent="0">
-<ParamSectHeader><AutoHotspots>false</AutoHotspots><StatBits><STBit_FixSize/></StatBits>
+<ParamSectHeader><AutoHotspots>false</AutoHotspots><StatBits></StatBits>
 <WDLeftFrame>0</WDLeftFrame><WDRightFrame>0</WDRightFrame><WDTopFrame>0</WDTopFrame><WDBotFrame>0</WDBotFrame>
 <LayFlags>65535</LayFlags><WDMirrorThickness>0</WDMirrorThickness><WDWallInset>0</WDWallInset></ParamSectHeader>
 <Parameters>
