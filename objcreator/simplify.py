@@ -714,12 +714,23 @@ def transfer_uv(src: trimesh.Trimesh, uv0, d: trimesh.Trimesh):
     vuv, vtri = _bary_uv(src, uv0, d.vertices)
     cuv = vuv[d.faces].copy()                                    # (nf, 3, 2) corner uv
     bad = lab[vtri][d.faces] != fis[:, None]
-    for isl in np.unique(fis[bad.any(1)]):
-        rows = np.flatnonzero((fis == isl) & bad.any(1))
+    anybad = bad.any(1)
+    isls = np.unique(fis[anybad])
+    if len(isls):
+        # island face lists from one stable sort (ascending face ids, like flatnonzero(lab == isl)), and each island
+        # as a triangle soup of the same triangles in the same order: closest_point gives the same answer as on
+        # src.submesh(), without submesh's O(all faces) re-hashing per island (photogrammetry atlases: thousands
+        # of islands -> minutes)
+        order = np.argsort(lab, kind="stable")
+        lo_i = np.searchsorted(lab[order], isls, "left")
+        hi_i = np.searchsorted(lab[order], isls, "right")
+        tris = src.triangles
+    for k, isl in enumerate(isls):
+        rows = np.flatnonzero((fis == isl) & anybad)
         sel = bad[rows]
         fi, ci = np.nonzero(sel)
-        sub = src.submesh([np.flatnonzero(lab == isl)], append=True, only_watertight=False)
-        smap = np.flatnonzero(lab == isl)
+        smap = order[lo_i[k]:hi_i[k]]
+        sub = trimesh.Trimesh(tris[smap].reshape(-1, 3), np.arange(3 * len(smap)).reshape(-1, 3), process=False)
         pts = d.vertices[d.faces[rows[fi], ci]]
         _, _, tri = trimesh.proximity.closest_point(sub, pts)
         # extrapolate the nearest island triangle's affine uv map (unclamped barycentric): keeps the texture scale

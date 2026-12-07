@@ -50,7 +50,13 @@ LINEAR_COLOUR_EXT = {".gltf", ".glb", ".fbx"}   # base colours stored linear (gl
 MAX_COMPONENTS = 2000                            # (kept for callers) old one-part threshold
 MAX_PARTS = 500                                  # hard cap; smaller pieces beyond it join a remainder part
 TINY_ISLAND_FACES = 8                            # median island below this = shattered (scan / triangle soup)
-MAX_INPUT_FACES = 6_000_000                      # above this: friendly "too big" message instead of a crash
+MAX_INPUT_FACES = 6_000_000                      # after pre-decimation, above this: friendly "too big" message
+PREDECIMATE_FACES = 500_000                      # more triangles than this in a file -> pre-decimate (scans) ...
+WORK_FACES = 250_000                             # ... to about this many (split over the meshes by face count).
+# 250k: fitting stays ~1-2 min, and a 2 MB budget still gets a real Detailed level (fit_detailed_to gives up below 1 %
+# of the working faces: a 1M-face working mesh -> Detailed = Medium, 255 faces for a 1.6 m statue)
+BIG_FILE_BYTES = 64 * 2**20                      # bigger files: streaming OBJ reader, trimesh without process()
+SLAB_FACES = 1_500_000                           # pre-decimation works in slabs of about this many faces (RAM)
 
 
 @dataclass
@@ -88,12 +94,22 @@ def load(path: str, s: Optional[Settings] = None) -> Asset:
         except Exception as e:                    # noqa: BLE001 - any reader failure -> assimp
             log.warning("trimesh failed on %s (%s); trying assimp", p.name, e)
             raw = _load_assimp(p, s)
+    try:
+        note = _predecimate(raw)
+    except MemoryError:
+        raise ValueError(f"{p.name} needs more memory than this computer has free. "
+                         "Close other programs, or decimate the model first.") from None
+    if note:
+        log.info("%s: %s", p.name, note)
     nf = sum(len(m.faces) for _, m, _ in raw.parts if m is not None)
     if nf > MAX_INPUT_FACES:
         raise ValueError(f"{p.name} has {nf:,} triangles, more than Object Creator can handle "
                          f"({MAX_INPUT_FACES:,}). Decimate it first (e.g. Blender Decimate or Rhino ReduceMesh).")
     try:
-        return _finalise(p, raw, s)
+        asset = _finalise(p, raw, s)
+        if note:
+            asset.__dict__["load_note"] = note
+        return asset
     except MemoryError:
         raise ValueError(f"{p.name} ({nf:,} triangles) needs more memory than this computer has free. "
                          "Close other programs, or decimate the model first.") from None
@@ -175,6 +191,157 @@ def _components(m: trimesh.Trimesh) -> list:
     order = np.argsort(labels, kind="stable")
     cuts = np.flatnonzero(np.diff(labels[order])) + 1
     return [np.sort(g) for g in np.split(order, cuts)]
+
+
+def _predecimate(raw: _Raw, progress=None) -> str:
+    """Huge inputs (photogrammetry scans, millions of triangles): decimate every big mesh to its share of
+    WORK_FACES before splitting / fitting. The .gsm levels are far coarser than this, so nothing visible is lost,
+    while every later step (components, cleanup, error metric, uv transfer, preview, plan) stays fast and in RAM.
+    Textured meshes keep their uv (chart-aware transfer, _decimate_textured). -> note for the UI ("" = untouched)."""
+    sizes = [len(m.faces) if m is not None else 0 for _, m, _ in raw.parts]
+    total = int(sum(sizes))
+    if total <= PREDECIMATE_FACES:
+        return ""
+    for i, (name, m, key) in enumerate(raw.parts):
+        tgt = max(int(WORK_FACES * sizes[i] / total), 1000)
+        if m is None or sizes[i] <= tgt * 1.05:
+            continue
+        if progress:
+            progress(f"decimating {name} ({sizes[i]:,} -> {tgt:,} triangles)")
+        d = _decimate_textured(m, tgt)
+        raw.parts[i] = (name, d, key)
+        del m, d
+    after = sum(len(m.faces) for _, m, _ in raw.parts if m is not None)
+    return f"decimated {total:,} -> {after:,} triangles"
+
+
+def _drop_decimation_crumbs(d: trimesh.Trimesh, small: int = 32) -> None:
+    """Quadric decimation of a dense scan leaves fold-over face pairs (same 3 vertices twice, zero volume) and a few
+    triangles hanging on non-manifold edges; by edge connectivity each is a separate 2..6-face piece (6M-face scan ->
+    ~8000 'parts'). Remove every face whose vertex triple occurs more than once, then pieces of < `small` faces that
+    share a vertex with a bigger piece. Isolated small pieces (real separate bits) are kept."""
+    f = np.asarray(d.faces)
+    if len(f) == 0:
+        return
+    srt = np.sort(f, 1)
+    _, inv, cnt = np.unique(srt, axis=0, return_inverse=True, return_counts=True)
+    keep = cnt[inv.reshape(-1)] == 1
+    del srt, inv, cnt
+    if not keep.all():
+        d.update_faces(keep)
+    f = np.asarray(d.faces)
+    if len(f) < 2:
+        d.remove_unreferenced_vertices()
+        return
+    lab = trimesh.graph.connected_component_labels(d.face_adjacency, node_count=len(f))
+    cnt = np.bincount(lab)
+    tiny = cnt[lab] < small
+    if tiny.any() and not tiny.all():
+        used = np.zeros(len(d.vertices), bool)
+        used[f[~tiny].ravel()] = True
+        touch = np.bincount(lab, weights=(tiny & used[f].any(1)).astype(np.float64), minlength=len(cnt)) > 0
+        crumb = tiny & touch[lab]
+        if crumb.any():
+            d.update_faces(~crumb)
+    d.remove_unreferenced_vertices()
+
+
+def _quadric_slabs(V: np.ndarray, F: np.ndarray, target: int) -> tuple:
+    """fast_simplification on a welded mesh -> (vertices, faces). It needs ~280 B per face (6M faces: +1.7 GB), so
+    big meshes go in slabs along their longest axis: each slab is decimated with its border frozen (slabs still
+    meet exactly), the slabs are re-welded, and a last pass on the much smaller mesh reaches `target`."""
+    import fast_simplification as fs
+    n = len(F)
+    if n <= SLAB_FACES * 1.2:
+        return fs.simplify(V, F, target_count=target)
+    k = int(math.ceil(n / SLAB_FACES))
+    ax = int(np.argmax(V.max(0) - V.min(0)))
+    c = V[F[:, 0], ax]
+    slab = np.searchsorted(np.quantile(c, np.linspace(0, 1, k + 1)[1:-1]), c)
+    del c
+    Vs, Fs, off = [], [], 0
+    for i in range(k):
+        Fi = F[slab == i]
+        used, inv = np.unique(Fi, return_inverse=True)
+        del Fi
+        ti = max(int(2.0 * target * (inv.size // 3) / n), 1000)   # 2x: the last pass does the rest
+        v2, f2 = fs.simplify(V[used], inv.reshape(-1, 3), target_count=ti, preserve_border=True)
+        del used, inv
+        Vs.append(v2)
+        Fs.append(np.asarray(f2, dtype=np.int64) + off)
+        off += len(v2)
+    del slab
+    w = trimesh.Trimesh(np.concatenate(Vs), np.concatenate(Fs), process=False)
+    del Vs, Fs
+    w.merge_vertices()                                          # frozen slab borders: identical positions
+    return fs.simplify(np.asarray(w.vertices), np.asarray(w.faces), target_count=target)
+
+
+def _decimate_textured(m: trimesh.Trimesh, target: int) -> trimesh.Trimesh:
+    """Quadric-decimate `m` to ~target faces. The mesh is welded by position first (uv seams would otherwise open
+    into cracks). With uv: each new face takes the uv chart of the original face nearest its centre; each corner's
+    uv is the (unclamped) barycentric uv of the nearest original face of THAT chart, and vertices are split per
+    (vertex, chart) so the result is a uv-split mesh like the input. KD-trees only (no per-island meshes / rtree),
+    so it runs on 6M faces in seconds and a few hundred MB."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    uv = _uv_of(m)
+    V, F = np.asarray(m.vertices), np.asarray(m.faces)
+    w = trimesh.Trimesh(V, F, process=False)
+    w.merge_vertices(merge_tex=True, merge_norm=True)
+    dv, df = _quadric_slabs(np.asarray(w.vertices), np.asarray(w.faces), int(target))
+    del w
+    d = trimesh.Trimesh(dv, df, process=False)
+    del dv, df
+    d.update_faces(d.nondegenerate_faces())
+    _drop_decimation_crumbs(d)
+    if uv is None or len(d.faces) == 0:
+        return d
+    # uv charts of the original (index connectivity of the uv-split mesh)
+    nv = len(V)
+    e = np.concatenate([F[:, [0, 1]], F[:, [1, 2]]])
+    g = coo_matrix((np.ones(len(e), bool), (e[:, 0], e[:, 1])), shape=(nv, nv))
+    del e
+    _, vlab = connected_components(g, directed=False)
+    del g
+    flab = vlab[F[:, 0]]
+    del vlab
+    V32 = V.astype(np.float32)
+    cen = V32[F[:, 0]]
+    cen += V32[F[:, 1]]
+    cen += V32[F[:, 2]]
+    cen /= 3.0
+    del V32
+    from scipy.spatial import cKDTree
+    tree = cKDTree(cen)
+    del cen
+    dF, dV = np.asarray(d.faces), np.asarray(d.vertices)
+    _, sf = tree.query(dV[dF].mean(1), workers=-1)                  # nearest original face per new face
+    fis = flab[sf]
+    nch = int(flab.max()) + 1
+    pair = dF.astype(np.int64) * nch + np.repeat(fis, 3).reshape(-1, 3)
+    up, first, inv = np.unique(pair.ravel(), return_index=True, return_inverse=True)
+    del pair
+    vi, ch = up // nch, up % nch
+    pts = dV[vi]
+    kq = 8
+    _, cand = tree.query(pts, k=kq, workers=-1)
+    del tree
+    ok = flab[cand] == ch[:, None]
+    face = np.where(ok.any(1), cand[np.arange(len(cand)), ok.argmax(1)], sf[first // 3])
+    del cand, ok
+    tri = V[F[face]]
+    bary = trimesh.triangles.points_to_barycentric(tri, pts)
+    bary = np.nan_to_num(bary, nan=1.0 / 3, posinf=1.0 / 3, neginf=1.0 / 3)
+    wild = np.abs(bary).max(1) > 3.0                                # sliver triangle: clamp instead of extrapolate
+    if wild.any():
+        b = np.clip(bary[wild], 0.0, 1.0)
+        bary[wild] = b / np.maximum(b.sum(1, keepdims=True), 1e-12)
+    uvn = np.einsum("ij,ijk->ik", bary, uv[F[face]])
+    out = trimesh.Trimesh(pts, inv.reshape(-1, 3), process=False)
+    out.visual = trimesh.visual.TextureVisuals(uv=uvn)
+    return out
 
 
 def _strip_heavy_visual(m: trimesh.Trimesh) -> None:
@@ -294,6 +461,14 @@ def _cache_dir(p: Path, s: Settings) -> Path:
 def _save_image(img, d: Path, stem: str) -> Optional[str]:
     try:
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", stem) or "tex"
+        # a still-encoded JPEG/PNG (glb buffer view) is written byte for byte: no decode, no slow re-encode
+        fmt = getattr(img, "format", None)
+        fp = getattr(img, "fp", None)
+        if fmt in ("JPEG", "PNG") and hasattr(fp, "getvalue"):
+            out = d / f"{safe}.{'jpg' if fmt == 'JPEG' else 'png'}"
+            if not out.exists():
+                out.write_bytes(fp.getvalue())
+            return str(out)
         out = d / f"{safe}.png"
         if not out.exists():
             img.save(out)
@@ -418,10 +593,247 @@ def _dae_header(p: Path) -> tuple:
     return (float(m.group(1)) if m else None), (u.group(1) if u else None)
 
 
+_OBJ_CHUNK = 32 * 2**20
+_OBJ_OTHER_OK = frozenset(b"#ogsml\r\n")           # line starts the fast OBJ reader may skip (comment, o, g, s, mtllib, l)
+
+
+_TR_V, _TR_VT, _TR_F = bytes.maketrans(b"v", b" "), bytes.maketrans(b"vt", b"  "), bytes.maketrans(b"f/", b"  ")
+
+
+class _ObjLayout(Exception):
+    """The fast OBJ reader met a layout it does not handle (relative indices, odd lines): use trimesh."""
+
+
+def _line_tokens(seg: np.ndarray, starts: np.ndarray, raw: Optional[np.ndarray] = None) -> tuple:
+    """Per line of a byte segment (every line ends with b'\\n'): number of whitespace-separated tokens, and of
+    slashes in `raw` (the untranslated segment, same length) when given."""
+    ws = (seg == 32) | (seg == 9) | (seg == 13) | (seg == 10)
+    tok = ~ws
+    tok[1:] &= ws[:-1]
+    cnt = np.add.reduceat(tok, starts)
+    return cnt, (None if raw is None else np.add.reduceat(raw == 47, starts))
+
+
+def _rows(buf: bytes, n: int, dtype) -> Optional[np.ndarray]:
+    """`n` whitespace-separated rows -> (n, cols) array via numpy's C reader (~5x np.fromstring), None when the rows
+    differ in length or do not parse."""
+    import io
+    try:
+        a = np.loadtxt(io.BytesIO(buf), dtype=dtype, ndmin=2, comments=None)
+    except ValueError:
+        return None
+    return a if a.shape[0] == n else None
+
+
+def _read_obj_fast(p: Path):
+    """Streaming numpy OBJ reader for big files (photogrammetry scans). trimesh's reader holds several copies of the
+    whole text plus one Python string per face line: ~8x the file size in RAM and minutes for 200 MB.
+    Reads 32 MB blocks; each run of v / vt / f lines is parsed in one np.loadtxt call (np.fromstring for runs
+    of mixed triangles / quads).
+    -> (v, vc|None, vt|None, {material: [(fv, ft|None), ...]}, material order, leading `o` name|None).
+    Raises _ObjLayout for anything unusual (relative/zero indices, indented or unknown lines, mixed per-vertex
+    face formats); the caller then uses trimesh."""
+    vs, vcs, vts, groups, order = [], [], [], {}, []
+    state = {"mtl": None, "nv": 0, "nvt": 0, "obj": None, "started": False}
+
+    def run(data: bytes, t: int, a: int, b: int, ls: np.ndarray, le: np.ndarray):
+        n = b - a
+        seg = data[ls[a]:le[b - 1] + 1]
+        if t == 1:                                              # v x y z [r g b]
+            arr = _rows(seg.translate(_TR_V), n, np.float64)
+            if arr is None or arr.shape[1] < 3:
+                raise _ObjLayout("vertex rows")
+            cols = arr.shape[1]
+            vs.append(arr[:, :3].copy())
+            vcs.append(arr[:, 3:6].copy() if cols >= 6 else None)
+            state["nv"] += n
+        elif t == 2:                                            # vt u v [w]
+            arr = _rows(seg.translate(_TR_VT), n, np.float64)
+            if arr is None or arr.shape[1] < 2:
+                raise _ObjLayout("uv rows")
+            vts.append(arr[:, :2].copy())
+            state["nvt"] += n
+        elif t == 3:                                            # vn: not used (no normal-split vertices)
+            pass
+        elif t == 4:                                            # f a[/b[/c]] ...
+            first = data[ls[a]:le[a]].split()[1:]
+            if len(first) < 3:
+                raise _ObjLayout("face with < 3 vertices")
+            slash = first[0].count(b"/")
+            dbl = b"//" in first[0]
+            k = 2 if dbl else slash + 1                         # numbers per corner (v, v/vt, v/vt/vn, v//vn)
+            body = seg.translate(_TR_F)                         # same length: line offsets stay valid
+            arr = _rows(body, n, np.int64)
+            if arr is not None:                                 # every line has the same number of corners
+                if arr.shape[1] % k or seg.count(b"/") != n * (arr.shape[1] // k) * slash:
+                    raise _ObjLayout("mixed face formats")
+                nvert = np.full(n, arr.shape[1] // k)
+            else:                                               # tris + quads / n-gons mixed in one run
+                cnt, sl = _line_tokens(np.frombuffer(body, np.uint8), ls[a:b] - ls[a], np.frombuffer(seg, np.uint8))
+                if np.any(cnt % k) or np.any(sl != (cnt // k) * slash):
+                    raise _ObjLayout("mixed face formats")
+                nvert = cnt // k
+                arr = np.fromstring(body, sep=" ", dtype=np.int64)
+                if len(arr) != int(cnt.sum()):
+                    raise _ObjLayout("face rows")
+            if np.any(nvert < 3):
+                raise _ObjLayout("degenerate face line")
+            if arr.size and arr.min() < 1:
+                raise _ObjLayout("relative or zero face indices")
+            arr = arr.reshape(-1, k)
+            fv = arr[:, 0]
+            ft = None if (dbl or k == 1) else arr[:, 1]
+            if np.all(nvert == 3):
+                fv, ft = fv.reshape(-1, 3), (None if ft is None else ft.reshape(-1, 3))
+            else:                                               # n-gons: fan triangulation (0, i, i+1)
+                ntri = nvert - 2
+                off = np.concatenate([[0], np.cumsum(nvert)[:-1]])
+                line = np.repeat(np.arange(n), ntri)
+                i = np.arange(int(ntri.sum())) - np.repeat(np.cumsum(ntri) - ntri, ntri) + 1
+                idx = np.stack([off[line], off[line] + i, off[line] + i + 1], 1)
+                q2 = (nvert[line] == 4) & (i == 2)              # quads as trimesh splits them: (0,1,2) (2,3,0)
+                idx[q2] = idx[q2][:, [1, 2, 0]]
+                fv, ft = fv[idx], (None if ft is None else ft[idx])
+            mtl = state["mtl"]
+            if mtl not in groups:
+                groups[mtl] = []
+                order.append(mtl)
+            groups[mtl].append((fv.astype(np.int64) - 1, None if ft is None else ft.astype(np.int64) - 1))
+        elif t == 5:                                            # usemtl NAME (last one in the run counts)
+            line = data[ls[b - 1]:le[b - 1]].decode("utf-8", "replace")
+            if not line.startswith("usemtl"):
+                raise _ObjLayout("usemap or unknown u-line")
+            state["mtl"] = line[6:].strip()
+
+    def block(data: bytes):
+        u8 = np.frombuffer(data, np.uint8)
+        le = np.flatnonzero(u8 == 10)                           # line ends (data always ends with b"\n")
+        ls = np.concatenate([[0], le[:-1] + 1])
+        c0 = u8[ls]
+        c1 = u8[np.minimum(ls + 1, len(u8) - 1)]
+        sp = (c1 == 32) | (c1 == 9)
+        t = np.zeros(len(ls), np.int8)
+        t[(c0 == 118) & sp] = 1
+        t[(c0 == 118) & (c1 == 116)] = 2
+        t[(c0 == 118) & (c1 == 110)] = 3
+        t[(c0 == 102) & sp] = 4
+        t[(c0 == 117) & (c1 == 115)] = 5
+        if not state["started"]:                                # trimesh names the mesh after an `o` line that
+            st = np.flatnonzero((t >= 4) | (((c0 == 111) | (c0 == 103) | (c0 == 115)) & sp))   # precedes usemtl/f/g/s
+            if len(st):
+                state["started"] = True
+                if c0[st[0]] == 111:
+                    state["obj"] = data[ls[st[0]]:le[st[0]]].decode("utf-8", "replace")[2:].strip() or None
+        other = c0[t == 0]
+        if len(other) and not np.isin(other, np.frombuffer(bytes(_OBJ_OTHER_OK), np.uint8)).all():
+            raise _ObjLayout("unsupported line")
+        cuts = np.concatenate([[0], np.flatnonzero(np.diff(t)) + 1, [len(t)]])
+        for a, b in zip(cuts[:-1], cuts[1:]):
+            if t[a]:
+                run(data, int(t[a]), int(a), int(b), ls, le)
+
+    try:
+        with open(p, "rb") as fh:
+            tail = b""
+            while True:
+                blk = fh.read(_OBJ_CHUNK)
+                if not blk:
+                    if tail.strip():
+                        block(tail + b"\n")
+                    break
+                data = tail + blk
+                cut = data.rfind(b"\n") + 1
+                data, tail = data[:cut], data[cut:]
+                if data:
+                    block(data)
+    except ValueError as e:                                     # np.fromstring: text it could not parse
+        raise _ObjLayout(str(e)) from None
+    if not vs or not groups:
+        raise _ObjLayout("no vertices or faces")
+    v = np.concatenate(vs)
+    vc = None if any(c is None for c in vcs) else np.concatenate(vcs)
+    vt = np.concatenate(vts) if vts else None
+    return v, vc, vt, groups, order[::-1], state["obj"]      # trimesh builds the last material first
+
+
+def _load_obj_fast(p: Path, s: Settings) -> _Raw:
+    """Big OBJ -> _Raw with the same parts / ColourInputs as the trimesh path (one mesh per material, vertices split
+    per (v, vt) pair, colours from the .mtl). Texture images are not decoded here (resolve() reads them from disk)."""
+    v, vc, vt, groups, order, oname = _read_obj_fast(p)
+    nv = len(v)
+    mtl = _mtl_materials(p)
+    raw = _Raw()
+    names: dict = {}
+    for mname in order:
+        fvs = [g[0] for g in groups[mname]]
+        fts = [g[1] for g in groups[mname]]
+        fv = np.concatenate(fvs)
+        del fvs
+        if fv.max() >= nv:
+            raise _ObjLayout("face index out of range")
+        uv = None
+        if vt is not None and all(t is not None for t in fts):
+            ft = np.concatenate(fts)
+            if ft.max() >= len(vt):
+                raise _ObjLayout("uv index out of range")
+            key = fv.ravel() * len(vt) + ft.ravel()
+            del ft
+            uniq, inv = np.unique(key, return_inverse=True)
+            del key
+            vi, ti = uniq // len(vt), uniq % len(vt)
+            faces = inv.reshape(-1, 3)
+            verts, uv = v[vi], vt[ti]
+            vcol = None if vc is None else vc[vi]
+            del uniq, inv, vi, ti
+        else:
+            used, inv = np.unique(fv.ravel(), return_inverse=True)
+            faces = inv.reshape(-1, 3)
+            verts = v[used]
+            vcol = None if vc is None else vc[used]
+            del used, inv
+        del fv, fts
+        groups[mname] = None
+        m = trimesh.Trimesh(verts, faces, process=False)
+        keep = np.isfinite(m.vertices).all(1)
+        if not keep.all():                                      # what trimesh's process() would drop
+            m.update_vertices(keep)
+            m.update_faces(np.isfinite(m.vertices[m.faces]).all((1, 2)) if len(m.faces) else np.ones(0, bool))
+        nm = mname if (mname is not None and len(mtl) > 1) else (oname or p.name)
+        d = mtl.get(mname) if mname is not None else None
+        ci = ColourInput(name=mname if d is not None else nm, base_dir=str(p.parent), base_space="srgb")
+        if uv is not None:
+            m.visual = trimesh.visual.TextureVisuals(uv=uv)
+        if d is not None:
+            ci.base_color = d.get("kd", (0.4, 0.4, 0.4))       # trimesh SimpleMaterial default diffuse 102/255
+            ci.texture = d.get("map")
+            ci.transparency = float(np.clip(d.get("tr", 0.0), 0, 1))
+            ci.metallic = d.get("pm", 0.0)
+            if d.get("illum") in (3, 5, 7):
+                ci.reflectivity = 1.0
+        elif vcol is not None:
+            ci.vertex_colors = np.clip(vcol, 0.0, 1.0)
+            ci.name = "vertex_colour"
+        key = ("tm", ci.name, ci.base_color, ci.texture, ci.transparency,
+               None if ci.vertex_colors is None else id(ci))
+        raw.cis.setdefault(key, ci)
+        k = names.get(nm, 0)
+        names[nm] = k + 1
+        raw.parts.append((nm if k == 0 else f"{nm}_{k}", m, key))
+    return raw
+
+
 def _load_trimesh(p: Path, s: Settings) -> _Raw:
     ext = p.suffix.lower()
+    big = p.stat().st_size > BIG_FILE_BYTES
+    if ext == ".obj" and big:
+        try:
+            return _load_obj_fast(p, s)
+        except (_ObjLayout, ValueError, IndexError) as e:
+            log.info("fast OBJ reader skipped %s (%s); using trimesh", p.name, e)
     raw = _Raw()
-    loaded = trimesh.load(str(p), force="scene")
+    # big files (scans): no process() - its vertex merge costs ~1 GB and 10 s on a 6M-face glb, and _predecimate
+    # welds by position anyway
+    loaded = trimesh.load(str(p), force="scene", process=not big)
     if ext in (".gltf", ".glb"):
         raw.unit, raw.unit_scale, raw.up = "m", 1.0, "Y"        # glTF: metres, Y-up by spec
     elif ext == ".dae":
@@ -435,12 +847,18 @@ def _load_trimesh(p: Path, s: Settings) -> _Raw:
     linear = ext in LINEAR_COLOUR_EXT
     cache = None
 
+    uses: dict = {}
+    for node in loaded.graph.nodes_geometry:
+        gname = loaded.graph[node][1]
+        uses[gname] = uses.get(gname, 0) + 1
     for node in loaded.graph.nodes_geometry:
         T, gname = loaded.graph[node]
         g = loaded.geometry.get(gname)
         if not isinstance(g, trimesh.Trimesh) or len(g.faces) == 0:
             continue
-        m = g.copy()
+        # the scene is thrown away: a geometry used by one node is taken as is. copy() deep-copies the material,
+        # which decodes the texture (8K = 200 MB) and keeps a second copy of the mesh
+        m = g.copy() if uses[gname] > 1 else g
         m.apply_transform(T)                                    # trimesh flips winding when det(T) < 0
         vis = m.visual
         mat = getattr(vis, "material", None) if isinstance(vis, trimesh.visual.TextureVisuals) else None
