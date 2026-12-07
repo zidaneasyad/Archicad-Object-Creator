@@ -44,7 +44,7 @@ The Start-menu and desktop shortcuts made by option C open with a normal double-
 
 ## Using the app
 
-![Object Creator in the browser: original and result side by side](img/v2/v2-3d.png)
+![Object Creator in the browser: original and result side by side](img/v2/spinner-asis-3d.png)
 
 1. Open **Object Creator**. Your browser shows the app. At the top, the status chip says whether Archicad is connected.
 2. Click **Open...** (or drag your file into the page) and pick your 3D file: OBJ, FBX, GLB/glTF, 3DM, IFC, STL, DAE and more.
@@ -56,20 +56,28 @@ The Start-menu and desktop shortcuts made by option C open with a normal double-
 5. Look at the three views to check the result: 3D, the 2D floor-plan symbol and the materials.
    The 2D symbol has **no fill** by default (outline and inner lines only). To get a fill, place the object in Archicad, open the object's settings and switch on **Show Fill** under *2D Representation*.
 
-   | 3D, with the deviation view | 2D floor-plan symbol |
+   | Optimise (LOD) | 2D floor-plan symbol |
    |---|---|
-   | ![deviation](img/v2/v2-3d-deviation.png) | ![plan](img/v2/v2-plan.png) |
+   | ![optimise](img/v2/spinner-optimise-3d.png) | ![plan](img/v2/spinner-plan.png) |
 
-   ![Materials list](img/v2/v2-materials.png)
 
 6. Type the **Archicad name** (the name the object gets in the library).
 7. Click **Save .gsm...**. The file is written to the folder shown (default `%USERPROFILE%\ObjectCreator_out`). You can also download it as a zip. **This always works, even without Archicad or Tapir.**
 8. **Send to Archicad** appears active when the chip says *connected* (Archicad 30 open with a project, Tapir installed). It adds the object, with textures, to that project's library but does not place it. If the button is grey, hover it to read why.
+   If an object with the same name is already in the project's library, the app asks: **Overwrite** (replace it) or **Rename** (for example `name_v2`), or **Cancel**.
 9. In Archicad choose the **Object tool**, find the name in the library list and click in the plan to place it.
 
-![Convert as-is mode](img/v2/v2-convert-asis.png)
+| In Archicad: as-is (textures kept) | Optimise (left) vs as-is (right) |
+|---|---|
+| ![as-is in Archicad](img/v2/spinner-archicad-asis.png) | ![compare](img/v2/spinner-archicad-compare.png) |
 
-When you are done, just close the browser tab. The program stops by itself after about 10 minutes.
+**Resize in Archicad:** select the object and change Width/Depth/Height in its settings, or drag its stretch hotspots. Objects made before v2.0.2 cannot be resized; convert them again.
+
+![Object settings in Archicad](img/v2/spinner-archicad-settings.png)
+
+*Test object: "K's Blade Runner Spinner" by Lor.Hang.Chuan on Sketchfab, CC BY 4.0.*
+
+To convert another file, click **Clear** (next to the file name) and drop the next file. When you are done, just close the browser tab. The program stops by itself after about 10 minutes.
 
 ## Update
 - **Option C:** double-click `ObjectCreator-Windows.bat` again. It keeps your Python and only updates the app and the libraries, and takes a minute or two.
