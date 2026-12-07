@@ -5,6 +5,8 @@ import os
 import re
 import shutil
 import tempfile
+import time
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
@@ -47,6 +49,11 @@ def next_version_name(title: str, existing_names) -> str:
         if m:
             best = max(best, int(m.group(1)))
     return f"{safe}_v{best + 1}"
+
+
+# One full library listing of a big project (7000+ parts) is slow: share it between the name check and Send.
+_LIB_CACHE: dict = {}          # port -> (time, GetAvailableLibraryParts response)
+LIB_CACHE_TTL = 120.0
 
 
 def _names(resp: Any) -> list[str]:
@@ -131,24 +138,36 @@ class ArchicadLink:
         r = self.call("GetAttributesByType", {"attributeType": "Surface"})
         return sorted(set(_names(r)), key=str.lower)
 
-    def list_library_parts(self, type_id: Optional[str] = None) -> list[str]:
-        p = {"filterByTypeId": type_id} if type_id else {}
-        return _names(self.call("GetAvailableLibraryParts", p))
+    def _library(self, fresh: bool = False) -> dict:
+        """GetAvailableLibraryParts, cached per port for LIB_CACHE_TTL s (fresh=True forces a new listing)."""
+        if self.port is None and not self.connect():
+            raise TapirError("no Archicad/Tapir found on ports 19723-19743")
+        hit = _LIB_CACHE.get(self.port)
+        if hit and not fresh and time.monotonic() - hit[0] < LIB_CACHE_TTL:
+            return hit[1]
+        r = self.call("GetAvailableLibraryParts", {})
+        _LIB_CACHE[self.port] = (time.monotonic(), r)
+        return r
 
-    def _stems(self) -> list[str]:
-        return [Path(n).stem if n.lower().endswith(".gsm") else n for n in self.list_library_parts()]
+    def list_library_parts(self, type_id: Optional[str] = None, fresh: bool = False) -> list[str]:
+        if type_id:
+            return _names(self.call("GetAvailableLibraryParts", {"filterByTypeId": type_id}))
+        return _names(self._library(fresh))
+
+    def _stems(self, fresh: bool = False) -> list[str]:
+        return [Path(n).stem if n.lower().endswith(".gsm") else n for n in self.list_library_parts(fresh=fresh)]
 
     def name_info(self, name: str) -> dict:
         """-> {exists, suggestion}: is `name` already a library part of the open project, and the
         next free 'Name_vN' (base name without a trailing _vN)."""
-        existing = self._stems()
+        existing = self._stems(fresh=True)            # the user's decision rests on this: always current
         exists = any(name.lower() == e.lower() for e in existing)
         m = re.match(r"^(.*?)_v\d+$", name)
         return {"name": name, "exists": exists,
                 "suggestion": next_version_name(m.group(1) if m else name, existing + [m.group(0) if m else name + "_v1"])}
 
-    def _guid_of(self, stem: str) -> Optional[str]:
-        r = self.call("GetAvailableLibraryParts", {})
+    def _guid_of(self, stem: str, fresh: bool = False) -> Optional[str]:
+        r = self._library(fresh)
         for p in r.get("libraryParts", []):
             if str(p.get("fileName", "")).lower() == stem.lower() + ".gsm":
                 return p.get("guid")
@@ -190,20 +209,38 @@ class ArchicadLink:
                            "overwriteIfExists": bool(overwrite and taken)})
             except Exception as e:  # error reports unreliable: verify by listing
                 err = str(e)
-        try:                                           # a reload of a big library can take > 30 s
+        _LIB_CACHE.pop(self.port, None)
+        files_out = [Path(f["path"]).name for f in files]
+        if err is None and not (overwrite and taken):
+            # New name and a clean copy: don't block on the reload (minutes on big projects). Archicad
+            # finishes it in the background; the part shows in the library when the reload is done.
+            port = self.port
+            threading.Thread(target=self._reload_quietly, args=(port,), daemon=True).start()
+            return {"ok": True, "name": stem, "gsm_name": gsm_name, "folder": TARGET_FOLDER, "files": files_out,
+                    "reported_error": None, "verified": False,
+                    "note": "Copied; Archicad is reloading its libraries (the part appears when that finishes)."}
+        try:                                           # overwrite / reported error: wait and verify
             self._post(self.port, "ReloadLibraries", None, 180.0)
         except Exception:
             pass
-        ok = stem.lower() in [s.lower() for s in self._stems()]
+        ok = stem.lower() in [s.lower() for s in self._stems(fresh=True)]
         out = {"ok": ok, "name": stem, "gsm_name": gsm_name, "folder": TARGET_FOLDER,
-               "files": [Path(f["path"]).name for f in files], "reported_error": err}
+               "files": files_out, "reported_error": err, "verified": True}
         if overwrite and taken:
-            new_guid = self._guid_of(stem) if ok else None
+            new_guid = self._guid_of(stem) if ok else None     # listing just refreshed above
             out["replaced"] = bool(old_guid and new_guid and old_guid != new_guid)
             out["ok"] = ok and out["replaced"]
             if ok and not out["replaced"] and not err:
                 out["reported_error"] = "Archicad kept the old part (library part GUID unchanged after overwrite)."
         return out
+
+    def _reload_quietly(self, port: int) -> None:
+        try:
+            self._post(port, "ReloadLibraries", None, 600.0)
+        except Exception:
+            pass
+        finally:
+            _LIB_CACHE.pop(port, None)
 
     def place(self, gsm_name: str, x: float = 0.0, y: float = 0.0, z: float = 0.0,
               parameters: Optional[dict] = None) -> dict:

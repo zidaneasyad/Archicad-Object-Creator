@@ -537,7 +537,7 @@ $("#sendBtn").onclick = async () => {
     const j = await post("/jobs", { kind: "send", asset_id: S.asset.asset_id, settings, on_conflict });
     const done = await waitJob(j.job_id);
     const em = done.result.embed;
-    msg(em.ok ? (em.replaced ? `Replaced ${em.name} in the library.` : `Ready in library as ${em.name}. Place it from the Object tool.`) : `Embedded as ${em.name}, but Archicad did not confirm it: ${em.reported_error || ""}`, em.ok ? "ok" : "err");
+    msg(em.ok ? (em.replaced ? `Replaced ${em.name} in the library.` : (em.verified === false ? `Sent as ${em.name}. Archicad is reloading its libraries; it appears in the Object tool in a moment.` : `Ready in library as ${em.name}. Place it from the Object tool.`)) : `Embedded as ${em.name}, but Archicad did not confirm it: ${em.reported_error || ""}`, em.ok ? "ok" : "err");
   } catch (e) { handleBuildError(e); fail(e); }
 };
 

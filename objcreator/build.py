@@ -210,6 +210,8 @@ def build_lods(asset: Asset, s: Settings, progress=None, cancel=None, lods: LodF
         size = os.path.getsize(gsm)
         if not s.has_budget or size <= s.budget_bytes or attempt == MAX_BUDGET_RETRIES:
             break
+        if lods.detailed_ratio == 0.0:                   # Detailed already = Medium: a recompile can't get smaller
+            break
         # real .gsm over budget: shrink only the Detailed estimate room by the overshoot (scaled to estimate units)
         full = lods.detailed_full or lods.detailed
         scale = est_total() / max(size, 1)
