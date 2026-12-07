@@ -17,7 +17,7 @@
 set -u
 
 REPO="zidaneasyad/Archicad-Object-Creator"
-REF="${OC_REF:-main}"
+REF="${OC_REF:-v2}"   # TODO: back to main when v2 merges into main
 DRY=0
 for a in "$@"; do
   case "$a" in

@@ -29,7 +29,7 @@ import zipfile
 from pathlib import Path
 
 REPO = "zidaneasyad/Archicad-Object-Creator"
-BRANCH = os.environ.get("OC_REF", "main")   # branch or commit to install; override with OC_REF
+BRANCH = os.environ.get("OC_REF", "v2")  # TODO: back to "main" when v2 merges   # branch or commit to install; override with OC_REF
 APP_NAME = "ObjectCreator"
 SUPPORTED_PY = ((3, 12),)   # assimp-py ships wheels for 3.12+ only
 

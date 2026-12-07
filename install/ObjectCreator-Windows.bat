@@ -4,7 +4,7 @@ rem Object Creator - one-click installer / updater for Windows (no admin, no Pyt
 rem Double-click to install. Run again any time to update.
 rem
 rem   ObjectCreator-Windows.bat [ref] [--dry-run]
-rem     ref        GitHub branch or tag to install (default: main). Example: v2.0.0
+rem     ref        GitHub branch or tag to install (default: v2 until v2 merges into main). Example: v2.0.0
 rem     --dry-run  print what would happen, change nothing
 rem
 rem Optional environment variables (mostly for testing):
@@ -16,7 +16,7 @@ rem   OC_NO_PAUSE       set to 1 to not wait for a key press at the end
 rem ============================================================================
 setlocal EnableExtensions
 set "REPO=zidaneasyad/Archicad-Object-Creator"
-set "REF=main"
+set "REF=v2"
 if defined OC_REF set "REF=%OC_REF%"
 set "DRY=0"
 

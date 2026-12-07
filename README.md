@@ -1,6 +1,8 @@
 # Archicad Object Creator
 
-**Step-by-step guides for architects: [macOS guide](docs/GUIDE_MAC.md) | [Windows guide](docs/GUIDE_WINDOWS.md)** (v1 stays downloadable: tags `v1.0.1` / `v1.1.0`, branch `v1`)
+**Two versions:** **v2** (browser app, recommended) and **v1** (Qt desktop app). See [Which version?](#which-version).
+Step-by-step guides, v2: [macOS](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_MAC.md) | [Windows](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_WINDOWS.md) ·
+v1: [macOS](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_MAC.md) | [Windows](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_WINDOWS.md)
 
 *Developed by Zidane Asyad as part of R&D on AI in architecture workflows at
 [ENZYME APD](https://github.com/ENZYME-APD), Graphisoft/Archicad partner and maker of the Tapir add-on.*
@@ -37,48 +39,80 @@ Object Creator drops the junk, builds 3 LODs with a textured Detailed level and 
   [Tapir](https://github.com/ENZYME-APD/tapir-archicad-automation), with versioned names so nothing is overwritten.
 - Live side-by-side preview (original vs optimised), Top/Front/Side/Iso views, deviation heatmap.
 
+## Which version?
+
+Both versions use the same engine (loaders, fitting, 2D plan, GDL, Tapir send) and make the same `.gsm`.
+They differ in the window you work in and how you install them.
+
+| | **v2 (recommended)** | **v1** |
+|---|---|---|
+| Interface | Opens in your **web browser** (three.js 3D view, SVG plan) | Desktop window (Qt + VTK) |
+| Modes | **Convert as-is** (faithful, no size limit) and **Optimise** (3 LODs, 2 MB budget) | Optimise only |
+| Without Archicad/Tapir | **Save .gsm** to a folder or download a zip, always available | Build GSM to the output folder |
+| Install size | Small (no Qt/VTK) | ~650-700 MB (v1.1.0) |
+| Install | One-click installer (Mac and Windows), Release zip, or Tapir palette | Tapir palette, or Release zip |
+| Where | Branch [`v2`](https://github.com/zidaneasyad/Archicad-Object-Creator/tree/v2), release `v2.0.0` when published | Branch [`v1`](https://github.com/zidaneasyad/Archicad-Object-Creator/tree/v1), releases `v1.0.1`, `v1.1.0` |
+| Status | New; being tested (see *Known limits*) | Stable |
+
+Both have the 2D plan **without fill** by default; switch on **Show Fill** in the object's settings in Archicad.
+
 ## Requirements
 
-- Windows 10/11 x64, or macOS 14+ (Apple Silicon or Intel), and a web browser.
+- Windows 10/11 x64, or macOS 14+ (Apple Silicon or Intel). v2 also needs a web browser.
 - **Archicad 30** (its `LP_XMLConverter` compiles the `.gsm`; found automatically, or set `OC_LPXML`).
 - The **Tapir add-on for Archicad 30** for *Send to Archicad*: <https://github.com/ENZYME-APD/tapir-archicad-automation>.
 - No Rhino needed.
 
-## Installation
+## Installation: v2 (browser app)
 
-Object Creator v2 runs as a small local server and opens in your web browser. No Qt window, no admin rights.
+No admin rights, and you don't need to install Python yourself.
 
 | | macOS 14+ (Apple Silicon / Intel) | Windows 10/11 x64 |
 |---|---|---|
-| **A. One-click installer (recommended)** | [`install/ObjectCreator-Mac.command`](install/ObjectCreator-Mac.command), right-click > Open. Installs uv + Python 3.12 + the app, adds `~/Applications/Object Creator.app` | [`install/ObjectCreator-Windows.bat`](install/ObjectCreator-Windows.bat), double-click. Installs uv + Python 3.12 + the app, adds Start-menu and desktop shortcuts |
-| **B. Prebuilt download** | macOS zip from [Releases](../../releases) (unsigned: right-click > Open) | `ObjectCreator-windows-x64.zip` from [Releases](../../releases) (SmartScreen: More info > Run anyway) |
-| **C. Archicad Tapir palette** | `tapir/ObjectCreator_Tapir.py` (needs Python 3.12) | `tapir/ObjectCreator_Tapir.py` (needs Python 3.12) |
-| **Step-by-step guide** | [docs/GUIDE_MAC.md](docs/GUIDE_MAC.md) | [docs/GUIDE_WINDOWS.md](docs/GUIDE_WINDOWS.md) |
+| **A. One-click installer (recommended)** | [`ObjectCreator-Mac.command`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/install/ObjectCreator-Mac.command), **right-click > Open**. Installs uv + Python 3.12 + the app, adds `~/Applications/Object Creator.app` | [`ObjectCreator-Windows.bat`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/install/ObjectCreator-Windows.bat), double-click. Installs uv + Python 3.12 + the app, adds Start-menu and desktop shortcuts |
+| **B. Prebuilt download** | macOS zip from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases) (unsigned: right-click > Open) | `ObjectCreator-windows-x64.zip` from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases) (SmartScreen: More info > Run anyway) |
+| **C. Archicad Tapir palette** | [`tapir/ObjectCreator_Tapir.py`](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/tapir/ObjectCreator_Tapir.py) (needs Python 3.12) | same file (needs Python 3.12) |
+| **Step-by-step guide** | [GUIDE_MAC.md](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_MAC.md) | [GUIDE_WINDOWS.md](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v2/docs/GUIDE_WINDOWS.md) |
 
-Re-running the installer updates the app. Install another version with `ObjectCreator-Mac.command <branch-or-tag>`
-or `ObjectCreator-Windows.bat <branch-or-tag>` (default `main`).
+Running the installer again updates the app. The installers and the Tapir script install branch `v2` by default.
+To install another branch or tag, run `bash ObjectCreator-Mac.command <branch-or-tag>` or
+`ObjectCreator-Windows.bat <branch-or-tag>` from a terminal (or set `OC_REF`).
 
-**v1 (Qt desktop app) is still available:** download the `v1.0.1` or `v1.1.0` release, or use the
-[`v1` branch](../../tree/v1).
+## Installation: v1 (desktop app)
 
-### From source (developers)
+- **Tapir palette:** install Python 3.12 and Tapir, copy [`tapir/ObjectCreator_Tapir.py` from the v1 branch](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/tapir/ObjectCreator_Tapir.py)
+  into Tapir's scripts folder and click it. The first run takes 5-10 min; later runs open in seconds.
+- **Release zip:** `v1.1.0` from [Releases](https://github.com/zidaneasyad/Archicad-Object-Creator/releases). Windows: unzip, run `ObjectCreator.exe` (keep `_internal`
+  next to it). macOS: unzip, right-click > Open the first time.
+- Guides: [macOS](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_MAC.md) | [Windows](https://github.com/zidaneasyad/Archicad-Object-Creator/blob/v1/docs/GUIDE_WINDOWS.md).
+
+### From source (developers, either version)
 ```
+git checkout v2                  # or: git checkout v1
 python -m venv .venv             # Python 3.12 (or: uv venv --python 3.12)
-.venv\Scripts\activate           # macOS/Linux: source .venv/bin/activate
+.venv\Scriptsctivate           # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt  # or: uv pip install -r requirements.txt
-python -m objcreator             # optional: python -m objcreator path/to/file.glb
+python -m objcreator             # v2: opens the browser; v1: opens the window. Optional: path/to/file.glb
 ```
 
-## Usage
+## Usage: v2
 
 1. Start **Object Creator**. It opens in your browser; the chip at the top shows whether Archicad is connected (click it to rescan).
 2. **Open...** (or drag in) a 3D file. Check **Unit / Up axis** if the object looks huge or tiny.
 3. Pick a mode: **Convert as-is** (faithful, no size limit) or **Optimise** (three detail levels, 2 MB budget, deviation view).
-4. Check the 3D view, the 2D plan symbol (no fill by default; switch on **Show Fill** in the object settings in Archicad) and the **Materials** list.
+4. Check the 3D view, the 2D plan symbol and the **Materials** list.
 5. Set the **Archicad name**, then **Save .gsm...** (default `~/ObjectCreator_out`, always available) or **Send to Archicad**
    (embeds it in the open project's library; it does not place it). Place it with Archicad's **Object tool**.
 
-Full walkthrough with screenshots: [Mac guide](docs/GUIDE_MAC.md) · [Windows guide](docs/GUIDE_WINDOWS.md).
+## Usage: v1
+
+1. **Open...** a 3D file. The window shows the original and the optimised result side by side.
+2. Check **Unit / Up axis / Rotate Z**. *Detected* shows what was guessed (a wrong unit is the usual cause of a huge or tiny object).
+3. Choose the default **Detail level** and the Medium tolerance. *More options*: plan quality, plan display, projection,
+   **Show fill (2D)**, edge options.
+4. Check the **Materials** list, set the **Archicad name**.
+5. **Build GSM** writes the `.gsm` to `~/ObjectCreator_out` (read the NOTES box for budget warnings), or
+   **Send to Archicad** embeds it in the open project's library. Place it with the **Object tool**.
 
 ## Settings reference
 
@@ -100,7 +134,9 @@ Environment variables: `OC_LPXML` (path to `LP_XMLConverter`), `OC_AC_PORT` (pre
 
 ## Known limits
 
-- The macOS build is untested on real hardware (CI-built only); the Tapir-palette route is the recommended Mac path.
+- v2 is new: the full test on real objects and a live Archicad check are still pending. Use v1 if you need the proven path.
+- v2 has no *Show fill* switch in the browser yet; set **Show Fill** on the object in Archicad.
+- The macOS builds are CI-built and untested on real hardware; on Mac prefer the one-click installer (v2) or the Tapir palette.
 - Archicad 30 only.
 - The 2 MB library budget squeezes the Detailed level of very dense models (it is decimated just enough, with a warning).
 - Verification of `GLOB_CONTEXT`-driven detail switching and fill rendering inside Archicad is still pending.
@@ -121,7 +157,11 @@ platforms and attach the zips to a GitHub Release.
 ## Project layout
 
 ```
-objcreator/              loaders, colour, simplify (fitting/LOD), plan2d, gdl (XML), build, archicad (Tapir), ui/
+objcreator/              engine: loaders, colour, simplify (fitting/LOD), plan2d, gdl (XML), build, archicad (Tapir)
+objcreator/server/       v2 only: local HTTP + SSE server (127.0.0.1, token)
+objcreator/web/          v2 only: browser UI (three.js viewport, SVG plan), bundled offline
+objcreator/ui/           v1 only: Qt desktop window
+install/                 v2 only: one-click installers (Mac .command, Windows .bat)
 objcreator/testobject.py procedural test chair (used by --selftest and tests)
 tapir/                   ObjectCreator_Tapir.py launcher for the Tapir palette
 packaging/               PyInstaller spec, build scripts, icons
