@@ -1,4 +1,4 @@
-"""python -m objcreator [file] -> opens the Object Creator window.  --selftest [file] -> headless check, exit code."""
+"""python -m objcreator [file] -> local web app (server + browser).  --selftest [file] -> headless check, exit code."""
 import sys
 
 
@@ -6,8 +6,8 @@ def _main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         from objcreator.selftest import run
         return run(sys.argv[2:])
-    from objcreator.ui import main
-    return main()
+    from objcreator.server.app import main
+    return main(sys.argv[1:])
 
 
 if __name__ == "__main__":

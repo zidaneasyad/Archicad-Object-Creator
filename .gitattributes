@@ -4,3 +4,5 @@
 *.png binary
 *.ico binary
 *.icns binary
+*.command text eol=lf
+*.bat text eol=crlf

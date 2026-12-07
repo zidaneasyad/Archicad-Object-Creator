@@ -360,8 +360,9 @@ def texture_sizes(fits, tex_for: dict) -> dict:
     return out
 
 
-def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef]) -> str:
-    """fits: list[Fit] (single level, legacy) or LodFits (Detailed / Medium / Simple in one part)."""
+def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[TextureRef], asis: bool = False) -> str:
+    """fits: list[Fit] (single level, legacy) or LodFits (Detailed / Medium / Simple in one part).
+    asis (single level only): no Block choice; iDetLevel3D fixed to 1 and hidden (Script_PR HIDEPARAMETER)."""
     lods = fits if isinstance(fits, LodFits) else None
     allf = _all_fits(fits)
     ext = asset.extents
@@ -405,7 +406,10 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     hot = [f"HOTSPOT {f(x)}, {f(y)}, {f(z)}" for x in (bb_lo[0], bb_hi[0]) for y in (bb_lo[1], bb_hi[1])
            for z in (bb_lo[2], bb_hi[2])]
     blk = [f"ADD {f(bb_lo[0])}, {f(bb_lo[1])}, {f(bb_lo[2])}", "BLOCK A, B, ZZYZX", "DEL 1"]
-    if lods is None:
+    if lods is None and asis:
+        s3 += _body(allf, slot, tex_slot_for, mv, tex_wh)
+        s3 += hot
+    elif lods is None:
         s3 += ["IF iDetLevel3D = 2 THEN", "  MATERIAL _m00"] + ["  " + b for b in blk] + ["  END", "ENDIF"]
         s3 += _body(allf, slot, tex_slot_for, mv, tex_wh)
         s3 += hot
@@ -508,8 +512,9 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
                             "1" if s.faithful_2d_sections else "0"))
     plist.append(title("gs_t3d", "3D Representation"))
     if lods is None:
-        plist.append(_param("Integer", "iDetLevel3D", "3D Detail (1 Detailed, 2 Block)", "1"))
-        vl = ['VALUES "iDetLevel3D" 1, 2']
+        plist.append(_param("Integer", "iDetLevel3D", "3D Detail (as-is: fixed)" if asis else
+                            "3D Detail (1 Detailed, 2 Block)", "1"))
+        vl = ['VALUES "iDetLevel3D" 1'] if asis else ['VALUES "iDetLevel3D" 1, 2']
     else:
         plist.append(_param("Integer", "iDetLevel3D", "3D Level of Detail", str(lod0)))
         vl = ['VALUES{2} "iDetLevel3D" ' + ", ".join(f'{k}, "{v}"' for k, v in LOD_NAMES.items())]
@@ -537,7 +542,7 @@ def library_xml(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
 {_sect("Script_1D", "")}
 {_sect("Script_2D", wrap(chr(10).join(s2)))}
 {_sect("Script_3D", wrap(chr(10).join(s3)))}
-{_sect("Script_PR", "")}
+{_sect("Script_PR", 'HIDEPARAMETER "iDetLevel3D"' if (asis and lods is None) else "")}
 {_sect("Script_UI", "")}
 {_sect("Script_VL", vl)}
 <Comment SectVersion="20" SectionFlags="0" SubIdent="0">{_cd("Object Creator: " + _clean(s.title))}</Comment>

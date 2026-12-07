@@ -18,4 +18,5 @@ $exe = Join-Path $root "dist\ObjectCreator\ObjectCreator.exe"
 if (-not (Test-Path $exe)) { throw "exe not produced" }
 $mb = [math]::Round(((Get-ChildItem "dist\ObjectCreator" -Recurse | Measure-Object Length -Sum).Sum / 1MB), 1)
 Write-Host "Built $exe  ($mb MB folder)"
+Write-Host "Launch: $exe  (no console; starts the local server and opens the browser)"
 Write-Host "Self-test: $exe --selftest  (exit 0 = OK, log: selftest.log next to the exe)"
