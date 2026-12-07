@@ -88,6 +88,7 @@ class Settings:
     archicad_name: str = ""                    # library part name (default = cleaned source file name)
     # materials
     keep_textures: bool = True                 # faithful mode: write DEFINE TEXTURE/MATERIAL + TEVE uv
+    full_textures: bool = False                # True: never downscale textures > 2048 px (build._prepare_textures)
     lean: bool = False                         # lossless clean (objcreator/lean.py) + compact GDL text
     # levels of detail (one .gsm holds all three; iDetLevel3D picks one)
     multi_lod: bool = True                     # False: legacy single-level gsm per `mode`

@@ -119,7 +119,7 @@ def _prepare_textures(asset: Asset, s: Settings, out_dir: str, warn) -> None:
     '<title>_tex<NN>.<ext>' with the extension of the REAL image format (Rhino embeds JPEG data under '.png' names;
     other formats are re-saved as PNG), written next to the gsm. Pixel rows are kept as stored (no EXIF rotation),
     which is what the uv refer to. Sets TextureRef.path/name on asset.materials in place, so textured_materials()
-    and the DEFINE TEXTURE line use the new name."""
+    and the DEFINE TEXTURE line use the new name. `s.full_textures` skips the downscale (originals kept at full size)."""
     from PIL import Image
 
     done: dict[str, TextureRef] = {}
@@ -137,7 +137,7 @@ def _prepare_textures(asset: Asset, s: Settings, out_dir: str, warn) -> None:
                     fmt, (w, h) = im.format, im.size
                     ext = TEX_EXT.get(fmt, ".png")
                     dst = stem.with_suffix(ext)
-                    big = max(w, h) > TEX_MAX_SIDE
+                    big = max(w, h) > TEX_MAX_SIDE and not s.full_textures
                     odd = fmt not in TEX_EXT or im.mode not in ("RGB", "RGBA", "L", "LA", "P")
                     if big or odd:
                         im2 = im

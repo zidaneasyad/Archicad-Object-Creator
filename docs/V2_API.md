@@ -928,3 +928,9 @@ target `full`), once per target. Because it is lossless it is not undone when `l
 `budget_mb` 0 (or `null`) = no limit: Optimise skips the budget loop (Detailed = full faithful level, Medium / Simple
 at the set tolerances); as-is gets no size warning. Fit/Build summaries then carry `budget_bytes: 0`,
 `over_budget: false`. Default stays 2 MB. Engine: `Settings.budget_bytes` 0 / None, `Settings.has_budget`.
+
+### 19.5 Full-resolution textures, `settings.full_textures` (bool, default false)
+
+`true` skips the build's downscale of textures larger than 2048 px (`build._prepare_textures`, `Settings.full_textures`);
+originals are copied / re-saved at full size (lossless metadata strip from `lean` still applies). Invalidates `build` only.
+The web UI sets it to `true` when switching to as-is and `false` for Optimise (the user can change it either way).

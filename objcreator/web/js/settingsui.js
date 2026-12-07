@@ -41,7 +41,7 @@ export class SettingsForm {
   _field(f, val) {
     const w = document.createElement("div"); w.className = "fld";
     const id = "f_" + f.name;
-    const l = document.createElement("label"); l.htmlFor = id; l.textContent = f.label; w.append(l);
+    const l = document.createElement("label"); l.htmlFor = id; l.textContent = f.name === "budget_mb" ? "Size limit (MB)" : f.label; w.append(l);
     const emit = (v) => this.onChange(f.name, v);
     let el;
     if (f.type === "bool") {
@@ -68,7 +68,7 @@ export class SettingsForm {
       el.onchange = send; this.ctl[f.name] = { kind: "num", el };
       const right = document.createElement("span");
       right.append(el);
-      if (f.unit) { const u = document.createElement("span"); u.className = "unit"; u.textContent = f.unit; right.append(u); }
+      if (f.unit && f.name !== "budget_mb") { const u = document.createElement("span"); u.className = "unit"; u.textContent = f.unit; right.append(u); }
       w.append(right);
       if (f.min !== undefined && f.max !== undefined && f.step) {
         const r = Object.assign(document.createElement("input"), { type: "range", min: f.min, max: f.max, step: f.step, value: val });
@@ -79,7 +79,30 @@ export class SettingsForm {
         const rw = document.createElement("div"); rw.className = "rng"; rw.append(r); w.append(rw);
       }
     }
-    if (f.help) { const h = document.createElement("div"); h.className = "help"; h.textContent = f.help; w.append(h); }
+    if (f.name === "budget_mb") this._budgetExtras(f, w, val, emit);
+    else if (f.help) { const h = document.createElement("div"); h.className = "help"; h.textContent = f.help; w.append(h); }
     return w;
+  }
+  // Size limit: "No limit" checkbox (sends 0) and a hint when the limit is above 2 MB (or off).
+  _budgetExtras(f, w, val, emit) {
+    const c = this.ctl[f.name]; let last = val > 0 ? val : 2;
+    const row = document.createElement("label"); row.className = "nolimit";
+    const cb = Object.assign(document.createElement("input"), { type: "checkbox", id: "f_budget_nolimit", checked: !(val > 0) });
+    row.append(cb, " No limit");
+    const hint = document.createElement("div"); hint.className = "help warnish"; hint.textContent = "Large library parts slow Archicad down.";
+    const sync = (v) => {
+      const off = !(Number(v) > 0); if (Number(v) > 0) last = Number(v);
+      cb.checked = off; c.el.disabled = off; if (c.rng) c.rng.disabled = off;
+      hint.hidden = !(off || Number(v) > 2);
+    };
+    c.sync = sync;
+    cb.onchange = () => {
+      if (cb.checked) { emit(0); sync(0); } else { c.el.value = last; if (c.rng) c.rng.value = last; emit(last); sync(last); }
+    };
+    c.el.addEventListener("input", () => { const n = Number(c.el.value); if (c.el.value !== "" && !isNaN(n)) sync(n); });
+    if (c.rng) c.rng.addEventListener("input", () => sync(Number(c.rng.value)));
+    sync(val);
+    w.append(row, hint);
+    const h = document.createElement("div"); h.className = "help"; h.textContent = f.help || ""; if (f.help) w.append(h);
   }
 }

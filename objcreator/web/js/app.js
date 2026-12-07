@@ -15,7 +15,9 @@ const S = {
   asset: null, fit: null, plan: null, planJson: null, build: null,
   tab: "3d", panel: "settings", layout: "split", lod: 2, view: "persp", heat: false, wire: false,
   jobs: {}, active: {}, dirty: new Set(), loadingOriginal: false,
+  analysis: null, leanDismissed: new Set(), bigDismissed: new Set(), buildTooBig: null,
 };
+const ASIS_WARN_BYTES = 100 * 1048576;      // objcreator/build.py ASIS_WARN_BYTES
 const hash = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 const waiters = {};
 
@@ -60,6 +62,7 @@ const flush = debounce(() => {
   const names = [...S.dirty]; S.dirty.clear();
   const inv = new Set(names.flatMap((n) => (S.fields[n] ? S.fields[n].invalidates : [])));
   if (!S.asset) return;
+  if (names.includes("lean") && !S.settings.lean) { S.analysis = null; renderNotices(); submitAnalyse(); }
   if (inv.has("load")) return submitLoad();
   if (inv.has("fit")) return submitFit(inv.has("plan"));
   if (inv.has("plan")) return submitPlan();
@@ -70,9 +73,12 @@ function setMode(m) {
   if (S.settings.mode === m) return;
   S.settings.mode = m;
   if (m === "asis") { S.settings.keep_textures = true; S.lod = 1; } else if (S.lod === 1 && S.settings.lod_default) S.lod = S.settings.lod_default;
+  S.settings.full_textures = m === "asis";          // default per mode; the user can change it afterwards
+  S.analysis = null; S.buildTooBig = null;
   renderModeTabs(); form.render(S.settings, m); form.setPlaceholder(S.asset ? S.asset.default_name : "");
   S.fit = null; renderLod(); renderStats(); vpB.clear();
-  if (S.asset) submitFit(false);
+  renderNotices(); updateActions();
+  if (S.asset) { submitFit(false); submitAnalyse(); }
   put("/prefs", { last_mode: m }).catch(() => {});
 }
 function renderModeTabs() { $$(".modes button").forEach((b) => b.setAttribute("aria-selected", b.dataset.mode === mode())); }
@@ -102,10 +108,10 @@ function openPath(p) { S.upload = null; S.source = { path: p }; S.fileName = p.s
 
 async function submitLoad() {
   if (!S.source) return;
-  S.asset = null; S.fit = null; S.plan = null; S.planJson = null; S.build = null; plan.load(""); vpA.clear(); vpB.clear();
+  S.asset = null; S.fit = null; S.plan = null; S.planJson = null; S.build = null; S.analysis = null; S.buildTooBig = null; plan.load(""); vpA.clear(); vpB.clear();
   renderAll();
   try {
-    const j = await post("/jobs", { kind: "load", source: S.source, settings: S.settings, follow: ["fit", "plan"] });
+    const j = await post("/jobs", { kind: "load", source: S.source, settings: S.settings, follow: ["fit", "plan", "analyse"] });
     S.jobs.load = j.job_id;
   } catch (e) { fail(e); }
 }
@@ -118,6 +124,10 @@ async function submitFit(replan) {
     if (replan || S.planStale || S.jobs.plan) await submitPlan();     // a new fit cancels running/queued plans
   } catch (e) { fail(e); }
   renderStats();
+}
+async function submitAnalyse() {
+  if (!S.asset || S.settings.lean) return;
+  try { const j = await post("/jobs", { kind: "analyse", asset_id: S.asset.asset_id, settings: S.settings }); S.jobs.analyse = j.job_id; } catch (e) { console.warn(e); }
 }
 async function submitPlan() {
   if (!S.asset) return;
@@ -149,11 +159,12 @@ function onJob(j) {
   if (j.kind === "load") onLoaded(j.result);
   else if (j.kind === "fit") onFitted(j.result);
   else if (j.kind === "plan") onPlanned(j.result);
+  else if (j.kind === "analyse") onAnalysed(j.result);
   busyIf();
 }
 
 async function onLoaded(a) {
-  S.asset = a; S.fit = null; S.plan = null; S.build = null; S.planStale = false;
+  S.asset = a; S.fit = null; S.plan = null; S.build = null; S.planStale = false; S.analysis = null; S.buildTooBig = null;
   S.fileName = a.source.name || S.fileName;
   form.setPlaceholder(a.default_name);
   renderAll();
@@ -173,7 +184,11 @@ async function onFitted(f) {
   if (f.mode === "asis") S.lod = 1; else if (!f.levels[S.lod]) S.lod = 2;
   if (!S.lodTouched && f.mode === "optimise") S.lod = S.settings.lod_default || 2;
   if (S.lod === 0) S.lod = 2;
-  renderLod(); renderStats(); await showLod();
+  renderLod(); renderStats(); renderNotices(); updateActions(); await showLod();
+}
+function onAnalysed(r) {
+  if (!r || !S.asset || r.asset_id !== S.asset.asset_id || r.mode !== mode()) return;
+  S.analysis = r; renderNotices();
 }
 async function showLod() {
   const f = S.fit; if (!f || !f.levels[S.lod]) return;
@@ -302,12 +317,19 @@ function renderStats() {
   if (f) {
     const L = f.levels[S.lod] || f.levels[1];
     stat(mode() === "asis" ? "As-is faces" : "Result", num(L.faces) + (f.stale ? " (updating)" : ""));
-    const over = f.est_total_bytes > f.budget_bytes;
-    const b = el("span", { className: "budget" }, el("span", { className: "k", textContent: mode() === "asis" ? "Size warning at" : "Budget" }),
-      el("b", { textContent: `${kb(f.est_total_bytes)} of ${mb(f.budget_bytes)}` }), el("span", { className: "bar" + (over ? " over" : "") }, el("i", { style: `width:${Math.min(100, (f.est_total_bytes / f.budget_bytes) * 100)}%` })));
-    b.firstChild.style.color = "var(--muted)"; h.append(b);
+    if (f.budget_bytes > 0) {
+      const over = f.est_total_bytes > f.budget_bytes;
+      const b = el("span", { className: "budget" }, el("span", { className: "k", textContent: mode() === "asis" ? "Size warning at" : "Budget" }),
+        el("b", { textContent: `${kb(f.est_total_bytes)} of ${mb(f.budget_bytes)}` }), el("span", { className: "bar" + (over ? " over" : "") }, el("i", { style: `width:${Math.min(100, (f.est_total_bytes / f.budget_bytes) * 100)}%` })));
+      b.firstChild.style.color = "var(--muted)"; h.append(b);
+    } else stat("Size", `${kb(f.est_total_bytes)} (no limit)`);
   }
   const warns = [...(a.scene_warning ? ["This is a large scene (many parts, many faces, or bigger than 3 m). Check the unit before saving."] : []), ...(a.detected.note ? [a.detected.note] : []), ...((f && f.warnings) || [])];
+  const wc = a.working_copy;
+  if (wc && wc.reduced) {
+    const note = mode() === "asis" ? `3D kept at full detail; 2D plan made from a ${Math.round(a.faces / 1000)}k-face copy` : (wc.note || "Reduced working copy");
+    h.append(el("div", { className: "note-line", textContent: note }));
+  }
   for (const w of warns) h.append(el("div", { className: "warn-line", textContent: w }));
 }
 function renderTitle() {
@@ -322,7 +344,7 @@ function renderTitle() {
 }
 function renderAll() {
   $("#empty").hidden = !!(S.asset || Object.keys(S.active).length || S.jobs.load);
-  renderTitle(); renderMaterials(); renderLod(); renderStats(); renderModeTabs(); updateActions();
+  renderTitle(); renderMaterials(); renderLod(); renderStats(); renderModeTabs(); renderNotices(); updateActions();
 }
 
 function updateActions() {
@@ -332,6 +354,9 @@ function updateActions() {
   const why = !ac ? "Checking Archicad…" : (ac.reason || "Archicad is not available.");
   send.title = can ? "Copy the part into the Archicad library (does not place it)" : why;
   reason.textContent = can ? "" : why;
+  const big = tooBig(), bigWhy = big ? bigReason(big) : "";
+  for (const id of ["saveBtn", "zipBtn"]) { const b = $("#" + id); b.disabled = !!big; b.title = big ? bigWhy : ""; }
+  if (big) { send.disabled = true; send.title = bigWhy; reason.textContent = bigWhy; }
   const chip = $("#acChip"), txt = $("#acChipText");
   if (!ac) { chip.dataset.state = ""; txt.textContent = "Archicad: checking…"; }
   else if (ac.tapir && ac.tapir.connected) { chip.dataset.state = "ready"; txt.textContent = `Archicad ${ac.archicad && ac.archicad.version ? ac.archicad.version : ""} connected`.replace("  ", " "); }
@@ -351,11 +376,75 @@ function renderJob() {
   const js = Object.values(S.active), box = $("#jobBox");
   box.hidden = !js.length; if (!js.length) return;
   const j = js.find((x) => x.state === "running") || js[0];
-  const names = { load: "Loading", fit: "Fitting", plan: "Baking plan", build: "Building", save: "Saving", send: "Sending" };
+  const names = { analyse: "Analysing", load: "Loading", fit: "Fitting", plan: "Baking plan", build: "Building", save: "Saving", send: "Sending" };
   $("#jobText").textContent = `${names[j.kind] || j.kind}${j.message ? " · " + j.message : ""}${js.length > 1 ? ` (+${js.length - 1})` : ""}`;
   $("#jobBar").style.width = Math.round((j.progress || 0) * 100) + "%";
   $("#jobCancel").onclick = () => post(`/jobs/${j.job_id}/cancel`).catch(fail);
   if (j.kind === "load") busy(`Loading… ${j.message || ""}`.trim());
+}
+
+// ------------------------------------------------------------------ notices: lossless clean prompt, too big for one object
+const COUNT_WORDS = [
+  ["duplicate_faces", "duplicate faces"], ["degenerate_faces", "broken zero-area faces"],
+  ["enclosed_parts", "parts hidden inside other solid parts"], ["empty_parts", "empty parts"],
+  ["duplicate_vertices", "duplicate points"], ["unreferenced_vertices", "unused points"],
+  ["duplicate_materials", "duplicate materials"], ["unused_materials", "unused materials"],
+  ["duplicate_textures", "duplicate texture files"], ["unused_textures", "unused texture files"],
+];
+function leanItems(r) {
+  const c = r.counts || {}, out = [];
+  for (const [k, w] of COUNT_WORDS) if (c[k] > 0) out.push(`${num(c[k])} ${w}`);
+  if (c.texture_metadata_bytes > 0) out.push(`texture metadata (${kb(c.texture_metadata_bytes)})`);
+  if (r.gdl_compact_bytes > 0) out.push(`extra spaces in the 3D script (${kb(r.gdl_compact_bytes)})`);
+  return out;
+}
+const leanHelps = (r) => !!r && !r.applied && r.gsm_bytes_after < r.gsm_bytes_before;
+function tooBig() {
+  if (!S.asset || mode() !== "asis") return null;
+  if (S.buildTooBig) return S.buildTooBig;
+  const f = S.fit;
+  if (f && !f.stale && f.mode === "asis" && f.est_total_bytes > ASIS_WARN_BYTES) return { bytes: f.est_total_bytes };
+  return null;
+}
+const bigReason = (b) => `This model is too big for one Archicad object (~${Math.round(b.bytes / 1048576)} MB). Use Lossless clean or Optimise.`;
+function acceptLean() {
+  S.settings.lean = true; S.buildTooBig = null; form.set("lean", true); S.dirty.add("lean"); renderNotices(); updateActions(); flush();
+}
+function switchToOptimise() { S.buildTooBig = null; setMode("optimise"); }
+function handleBuildError(e) {         // compile_failed on an as-is build = too large for LP_XMLConverter
+  if (e && e.code === "compile_failed" && /too large/i.test(e.message) && mode() === "asis") {
+    const m = /~\s*(\d+)\s*MB/.exec(e.message);
+    S.buildTooBig = { bytes: (m ? Number(m[1]) : Math.max(100, Math.round(((S.fit && S.fit.est_total_bytes) || 0) / 1048576))) * 1048576, failed: true };
+    renderNotices(); updateActions(); return true;
+  }
+  return false;
+}
+function card(cls, title, ...kids) {
+  return el("div", { className: "notice " + cls, role: "alert" }, el("div", { className: "nt", textContent: title }), ...kids);
+}
+function renderNotices() {
+  const host = $("#notices"); host.textContent = "";
+  if (!S.asset) return;
+  const r = S.analysis, id = S.asset.asset_id;
+  const big = tooBig();
+  if (big && !S.bigDismissed.has(id + mode())) {
+    const acts = el("div", { className: "na" });
+    if (leanHelps(r) && !S.settings.lean) acts.append(el("button", { type: "button", textContent: "Lossless clean", onclick: acceptLean }));
+    acts.append(el("button", { className: "primary", type: "button", textContent: "Switch to Optimise", onclick: switchToOptimise }));
+    acts.append(el("button", { className: "link", type: "button", textContent: "Dismiss", onclick: () => { S.bigDismissed.add(id + mode()); renderNotices(); } }));
+    const bits = [el("p", { textContent: `This model is too big for one Archicad object (~${Math.round(big.bytes / 1048576)} MB).` }),
+      el("p", { className: "sub", textContent: "Save is off for as-is until it is smaller. Optimise builds three levels of detail under your size limit." + (leanHelps(r) && !S.settings.lean ? ` A lossless clean would bring it to about ${mb(r.gsm_bytes_after)}.` : "") })];
+    host.append(card("warn", "Too big", ...bits, acts));
+  }
+  if (r && !S.settings.lean && !S.leanDismissed.has(id + mode()) && leanHelps(r) && r.gsm_bytes_after <= 0.9 * r.gsm_bytes_before) {
+    const items = leanItems(r);
+    const acts = el("div", { className: "na" },
+      el("button", { className: "primary", type: "button", textContent: "Yes, clean it", onclick: acceptLean }),
+      el("button", { type: "button", textContent: "No, keep everything", onclick: () => { S.leanDismissed.add(id + mode()); renderNotices(); } }));
+    host.append(card("info", "Lossless clean",
+      el("p", { textContent: `You can shrink this object from ${mb(r.gsm_bytes_before)} to ${mb(r.gsm_bytes_after)} without losing any detail. Proceed?` }),
+      items.length ? el("ul", {}, ...items.map((x) => el("li", { textContent: x }))) : null, acts));
+  }
 }
 
 // ------------------------------------------------------------------ build / save / zip / send
@@ -403,7 +492,8 @@ async function doSave(overwrite, nameOverride) {
       const sug = e.detail && e.detail.suggested_name;
       $("#saveOver").hidden = false; $("#saveGo").hidden = true;
       const as = $("#saveAs"); as.hidden = !sug; if (sug) { as.textContent = `Save as ${sug}`; as.onclick = () => { S.build = null; doSave(false, sug); }; }
-    } else { note.className = "dlg-note err"; note.textContent = e.message; }
+    } else if (handleBuildError(e)) { dlg.close(); fail(e); }
+    else { note.className = "dlg-note err"; note.textContent = e.message; }
   }
 }
 $("#zipBtn").onclick = async () => {
@@ -412,7 +502,7 @@ $("#zipBtn").onclick = async () => {
     msg("Building…"); const b = await ensureBuild();
     const a = el("a", { href: b.urls.zip, download: "" }); document.body.append(a); a.click(); a.remove();
     msg(`Zip ready: ${b.name}.zip (${kb(b.gsm_bytes)} .gsm)`, "ok");
-  } catch (e) { fail(e); }
+  } catch (e) { handleBuildError(e); fail(e); }
 };
 $("#sendBtn").onclick = async () => {
   if (!S.asset) return;
@@ -422,7 +512,7 @@ $("#sendBtn").onclick = async () => {
     const done = await waitJob(j.job_id);
     const em = done.result.embed;
     msg(em.ok ? `Ready in library as ${em.name}. Place it from the Object tool.` : `Embedded as ${em.name}, but Archicad did not confirm it: ${em.reported_error || ""}`, em.ok ? "ok" : "err");
-  } catch (e) { fail(e); }
+  } catch (e) { handleBuildError(e); fail(e); }
 };
 
 // ------------------------------------------------------------------ file input and drag-drop
@@ -474,6 +564,7 @@ async function boot() {
   S.settings = Object.fromEntries(schema.fields.map((f) => [f.name, Array.isArray(f.default) ? [...f.default] : f.default]));
   const m = hash.mode || prefs.last_mode; if (m === "asis" || m === "optimise") S.settings.mode = m;
   S.lod = mode() === "asis" ? 1 : S.settings.lod_default || 2;
+  S.settings.full_textures = mode() === "asis";
   applyTheme(hash.theme || prefs.theme);
   form = new SettingsForm($("#panelSettings"), schema, onSetting);
   form.render(S.settings, mode());
@@ -507,4 +598,4 @@ async function adoptFinished(jobs) {
   if (p) await onPlanned(p.result);
 }
 boot().catch(fail);
-window.__oc = { S, THREE_REVISION };
+window.__oc = { S, THREE_REVISION, onAnalysed, renderNotices };
