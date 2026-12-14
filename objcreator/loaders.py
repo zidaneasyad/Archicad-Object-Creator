@@ -80,6 +80,7 @@ def load(path: str, s: Optional[Settings] = None, keep_full: Optional[bool] = No
         keep_full = s.mode == "faithful" and not s.multi_lod
     p = Path(path)
     raw = _read(p, s)
+    _check_geometry(p, raw)
     nf0 = int(sum(len(m.faces) for _, m, _ in raw.parts if m is not None))
     try:
         note, full = _predecimate(raw, keep_full=keep_full)
@@ -101,6 +102,38 @@ def load(path: str, s: Optional[Settings] = None, keep_full: Optional[bool] = No
     except MemoryError:
         raise ValueError(f"{p.name} ({nf:,} triangles) needs more memory than this computer has free. "
                          "Close other programs, or decimate the model first.") from None
+
+
+def _uses_draco(p: Path) -> bool:
+    """glTF / GLB declaring KHR_draco_mesh_compression (the JSON sits at the start of a GLB, or is the .gltf itself)."""
+    if p.suffix.lower() not in (".glb", ".gltf"):
+        return False
+    try:
+        with open(p, "rb") as fh:
+            return b"KHR_draco_mesh_compression" in fh.read(4 * 1024 * 1024)
+    except OSError:
+        return False
+
+
+def _check_geometry(p: Path, raw: "_Raw") -> None:
+    """Refuse a file whose meshes came out with no size (all vertices on one point). trimesh does this for a
+    Draco-compressed glTF when DracoPy is missing: it warns and fills the vertices with placeholder zeros, and every
+    later step (plan bake, preview, fits) would fail on the empty object with an unhelpful numpy error."""
+    vs = [np.asarray(m.vertices) for _, m, _ in raw.parts if m is not None and len(m.vertices)]
+    if vs:
+        V = np.vstack(vs)
+        if np.all(np.isfinite(V)) and float(np.ptp(V, axis=0).max()) > 1e-9:
+            return
+    if _uses_draco(p):
+        try:
+            import DracoPy  # noqa: F401
+        except ImportError:
+            raise ValueError(f"{p.name} uses Draco mesh compression, and the Draco decoder (Python package "
+                             "DracoPy) is not installed. Install it (pip install DracoPy) and load the file again, "
+                             "or export the model without Draco compression.") from None
+        raise ValueError(f"{p.name} uses Draco mesh compression that could not be decoded. "
+                         "Export the model without Draco compression.")
+    raise ValueError(f"{p.name} has no usable geometry: all of its vertices are at one point.")
 
 
 def _read(p: Path, s: Settings) -> "_Raw":

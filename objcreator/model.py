@@ -112,12 +112,12 @@ class Settings:
 @dataclass
 class Fit:
     part: str
-    kind: Literal["prism", "box", "mesh", "faithful"]
+    kind: Literal["prism", "box", "mesh", "faithful", "cylinder", "cone", "revolve"]
     mesh: trimesh.Trimesh                      # what will be drawn (for preview)
     err_mm: float
     est_bytes: int
     material: int
-    data: dict = field(default_factory=dict)   # kind-specific: prism{axis,lo,hi,polys} box{bounds} mesh/faithful{uv}
+    data: dict = field(default_factory=dict)   # kind-specific: prism{axis,lo,hi,polys} box{bounds} mesh/faithful{uv} cylinder|cone|revolve: lathe.py
 
 
 @dataclass

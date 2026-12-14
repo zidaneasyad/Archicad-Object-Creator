@@ -9,7 +9,7 @@ IS_MAC = sys.platform == "darwin"
 
 datas, binaries, hiddenimports = [], [], []
 for pkg in ("trimesh", "rhino3dm", "assimp_py",
-            "fast_simplification", "rtree", "mapbox_earcut", "contourpy", "shapely", "collada", "lxml",
+            "fast_simplification", "DracoPy", "rtree", "mapbox_earcut", "contourpy", "shapely", "collada", "lxml",
             "scipy", "networkx", "PIL"):
     try:
         d, b, h = collect_all(pkg)

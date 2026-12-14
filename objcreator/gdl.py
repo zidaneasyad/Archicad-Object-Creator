@@ -19,6 +19,7 @@ CHUNK = 30000          # faces per BODY (Archicad drops huge bodies)
 MAX_TRANSPARENCY = 0.9  # Rhino legacy transparency can be 1.0 -> fully invisible in GDL
 FAITHFUL_CONTEXTS = (2, 4, 7, 22, 24)   # GLOB_CONTEXT values that get Detailed geometry when bFaithful2D
 LOD_NAMES = {0: "Auto (by scale)", 1: "Detailed", 2: "Medium", 3: "Simple", 4: "Block"}
+LATHE_KINDS = ("cylinder", "cone", "revolve")   # native GDL bodies of surfaces of revolution (lathe.py)
 
 
 def f(v: float) -> str:
@@ -111,6 +112,91 @@ def gdl_box(d: dict) -> list[str]:
     return [f"ADD {f(x0)}, {f(y0)}, {f(z0)}", f"BLOCK {f(x1 - x0)}, {f(y1 - y0)}, {f(z1 - z0)}", "DEL 1"]
 
 
+# Lathe bodies (simplify / lathe.py kinds "cylinder", "cone", "revolve"). GDL (Graphisoft GDL Reference Guide):
+#   CYLIND h, r                       right cylinder on the local z axis, base circle at z = 0, capped
+#   CONE h, r1, r2, alpha1, alpha2    frustum on the local z axis, r1 at z = 0, r2 at z = h; alpha = end-plane angle
+#                                     to the axis (90 = square ends), 0 < alpha < 180
+#   REVOLVE n, alpha, mask, x1, y1, s1, ..., xn, yn, sn
+#                                     polyline in the local x-y plane (y >= 0, no two consecutive y = 0) rotated
+#                                     alpha deg around the local x axis; mask 0 = no closing discs (the profile itself
+#                                     runs to the axis where the part is capped), smooth meridians; s = 0 the
+#                                     latitudinal arc of the node is visible, 1 it only shows as contour (smooth)
+#   RESOL n                           circles -> regular n-gons (set by _body before each lathe fit)
+# Frame: ADD origin, then ROTz phi, ROTy theta, ROTz psi (ZYZ Euler) so local z = axis and local x (CYLIND / CONE) or
+# local y (REVOLVE, after an extra ROTy -90 that turns local x onto local z) = data["ref"], the direction of the first
+# circle vertex. With data["ref"] = lathe_natural_ref(axis) psi is 0 and not written.
+def _rz(a):
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _ry(a):
+    c, s = np.cos(a), np.sin(a)
+    return np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+
+
+def _axis_angles(axis) -> tuple[float, float]:
+    d = np.asarray(axis, dtype=np.float64)
+    d = d / np.linalg.norm(d)
+    th = float(np.arccos(np.clip(d[2], -1.0, 1.0)))
+    ph = float(np.arctan2(d[1], d[0])) if np.hypot(d[0], d[1]) > 1e-12 else 0.0
+    return ph, th
+
+
+def lathe_natural_ref(axis, revolve: bool) -> np.ndarray:
+    """First-vertex direction of a lathe body written without the third rotation (psi = 0)."""
+    ph, th = _axis_angles(axis)
+    R = _rz(ph) @ _ry(th)
+    return R[:, 1] if revolve else R[:, 0]
+
+
+def lathe_frame(origin, axis, ref, revolve: bool) -> tuple[list[str], int]:
+    """ADD / ROT lines putting local z on `axis` and the first circle vertex on `ref` -> (lines, DEL count)."""
+    d = np.asarray(axis, dtype=np.float64)
+    d = d / np.linalg.norm(d)
+    ph, th = _axis_angles(d)
+    R0 = _rz(ph) @ _ry(th)
+    u = np.asarray(ref, dtype=np.float64)
+    loc = R0.T @ u                                  # in the (ROTz phi, ROTy theta) frame: lies in its x-y plane
+    psi = float(np.arctan2(loc[1], loc[0]))
+    if revolve:
+        psi -= np.pi / 2                            # REVOLVE: first vertex on local y
+    psi = (psi + np.pi) % (2 * np.pi) - np.pi
+    rots = [("ROTz", np.degrees(ph)), ("ROTy", np.degrees(th)), ("ROTz", np.degrees(psi))]
+    if revolve:
+        rots.append(("ROTy", -90.0))
+    out = [f"ADD {f(origin[0])}, {f(origin[1])}, {f(origin[2])}"]
+    keep = []
+    for cmd, deg in rots:
+        if abs(deg) <= 5e-5 or abs(abs(deg) - 360.0) <= 5e-5:
+            continue
+        if keep and keep[-1][0] == cmd:             # ROTy theta, ROTy -90 -> one rotation
+            deg += keep.pop()[1]
+            if abs(deg) <= 5e-5 or abs(abs(deg) - 360.0) <= 5e-5:
+                continue
+        keep.append((cmd, deg))
+    out += [f"{cmd} {f(deg)}" for cmd, deg in keep]
+    return out, len(out)
+
+
+def gdl_lathe(kind: str, d: dict) -> list[str]:
+    """CYLIND / CONE / REVOLVE in the fit's frame (RESOL d["segs"] is written by _body)."""
+    pre, nd = lathe_frame(d["origin"], d["axis"], d["ref"], kind == "revolve")
+    if kind == "cylinder":
+        body = [f"CYLIND {f(d['h'])}, {f(d['r'])}"]
+    elif kind == "cone":
+        body = [f"CONE {f(d['h'])}, {f(d['r1'])}, {f(d['r2'])}, 90, 90"]
+    else:
+        body = []
+        for pts, closed, st in zip(d["chains"], d["closed"], d["status"]):
+            pts, st = list(np.asarray(pts)), list(st)
+            if closed:                              # closed profile: repeat the first node
+                pts.append(pts[0])
+                st.append(st[0])
+            body.append(f"REVOLVE {len(pts)}, 360, 0, " + ", ".join(f"{f(x)}, {f(y)}, {s}" for (x, y), s in zip(pts, st)))
+    return pre + body + [f"DEL {nd}"]
+
+
 def _f5(v: float) -> str:
     return f"{v:.5f}".rstrip("0").rstrip(".") if abs(v) > 5e-6 else "0"
 
@@ -175,6 +261,16 @@ def texture_frames(P, UVc, W: float, H: float):
     (verified against the OC_UVCalib_v3 screenshot, tests/out/tex_calib_hypotheses.png). With Z = face normal the
     in-plane parts of X, Y alone fix (a, b), so unit X = Xp + alpha n reproduces ANY affine uv map exactly,
     provided |Xp| <= 1 (texture_size picks W, H for that). Degenerate uv -> centroid colour; overlong axes clamped."""
+    O, Xp, Yp, Z = frame_parts(P, UVc, W, H)
+    ax = np.sqrt(np.clip(1.0 - (Xp * Xp).sum(1), 0, 1))[:, None]
+    ay = np.sqrt(np.clip(1.0 - (Yp * Yp).sum(1), 0, 1))[:, None]
+    return O, Xp + ax * Z, Yp + ay * Z, Z
+
+
+def frame_parts(P, UVc, W: float, H: float):
+    """Scale-independent parts of the PGON{2} frame -> (O, Xp, Yp, Z): O origin, Xp / Yp in-plane texture axes (already
+    divided by W, H, |.| <= 0.999), Z unit face normal signed so (Xp, Yp, Z) is right-handed. The 3D script rebuilds the
+    unit X, Y, Z from these at run time (subroutine FRAME_SUB), so the texture follows a per-axis resize (MUL)."""
     Xp1, Yp1, nrm, ok = uv_affine(P, UVc)
     Xp, Yp = Xp1 / W, Yp1 / H
     e1 = P[:, 1] - P[:, 0]
@@ -186,15 +282,43 @@ def texture_frames(P, UVc, W: float, H: float):
         ln = np.linalg.norm(A, axis=1)
         big = ln > 0.999
         A[big] *= (0.999 / ln[big])[:, None]
-    ax = np.sqrt(np.clip(1.0 - (Xp * Xp).sum(1), 0, 1))[:, None]
-    ay = np.sqrt(np.clip(1.0 - (Yp * Yp).sum(1), 0, 1))[:, None]
-    X, Y = Xp + ax * nrm, Yp + ay * nrm
     hand = np.sign(np.einsum("ij,ij->i", np.cross(Xp, Yp), nrm))      # keep X, Y, Z right-handed
     Z = nrm * np.where(hand == 0, 1.0, hand)[:, None]
     c = UVc.mean(1)
     c = c - np.floor(c)                                     # texture repeats: keep the origin near the triangle
     O = P.mean(1) - (c[:, 0] * W)[:, None] * Xp - (c[:, 1] * H)[:, None] * Yp
-    return O, X, Y, Z
+    return O, Xp, Yp, Z
+
+
+# Resize-proof texture frames. The mesh sits inside MUL _kx, _ky, _kz; Archicad transforms the PGON{2} frame with it
+# (O as a point, X / Y / Z as directions) and then NORMALISES the directions, so constant unit X, Y, Z break on resize
+# (tiles stop stretching with the object; per-axis scaling tilts the axes and smears the uv). Each textured triangle
+# instead PUTs (Xp, Yp, Z) and calls FRAME_SUB, which builds X = Xp/_km + ax*r, Y = Yp/_km + ay*r, Z = r with
+# r = S^-1 n' (n' = unit normal of the SCALED face, S = diag(_kx, _ky, _kz)). After MUL: S X = S Xp/_km + ax n', unit,
+# so a point maps to (a*_km, b*_km) -> texel (a/W, b/H) with the tile defined as W*_km, H*_km. At scale 1 this is the
+# old constant frame exactly. _km = max scale keeps |S Xp/_km| <= |Xp| <= 0.999.
+FRAME_SUB = 9000
+SCALE_VARS = ["_kx = A / {a0}", "_ky = B / {b0}", "_kz = ZZYZX / {z0}",
+              "_km = MAX(_kx, _ky, _kz)",
+              "_ix = 1 / MAX(_kx, 0.000001)", "_iy = 1 / MAX(_ky, 0.000001)", "_iz = 1 / MAX(_kz, 0.000001)"]
+FRAME_SUB_LINES = [
+    f"{FRAME_SUB}:  ! texture frame of one triangle for the current size (see gdl.FRAME_SUB)",
+    "_a1 = GET(1)", "_a2 = GET(1)", "_a3 = GET(1)",
+    "_b1 = GET(1)", "_b2 = GET(1)", "_b3 = GET(1)",
+    "_n1 = GET(1) * _ix", "_n2 = GET(1) * _iy", "_n3 = GET(1) * _iz",
+    "_q = SQR(_n1 * _n1 + _n2 * _n2 + _n3 * _n3)",
+    "IF _q < 0.000000001 THEN _q = 1",
+    "_fz1 = _n1 / _q * _ix", "_fz2 = _n2 / _q * _iy", "_fz3 = _n3 / _q * _iz",
+    "_a1 = _a1 / _km", "_a2 = _a2 / _km", "_a3 = _a3 / _km",
+    "_b1 = _b1 / _km", "_b2 = _b2 / _km", "_b3 = _b3 / _km",
+    "_q = (_kx * _a1) ^ 2 + (_ky * _a2) ^ 2 + (_kz * _a3) ^ 2",
+    "_ax = SQR(MAX(0, 1 - _q))",
+    "_q = (_kx * _b1) ^ 2 + (_ky * _b2) ^ 2 + (_kz * _b3) ^ 2",
+    "_ay = SQR(MAX(0, 1 - _q))",
+    "_fx1 = _a1 + _ax * _fz1", "_fx2 = _a2 + _ax * _fz2", "_fx3 = _a3 + _ax * _fz3",
+    "_fy1 = _b1 + _ay * _fz1", "_fy2 = _b2 + _ay * _fz2", "_fy3 = _b3 + _ay * _fz3",
+    "RETURN"]
+FRAME_VARS = "_fx1, _fx2, _fx3, _fy1, _fy2, _fy3, _fz1, _fz2, _fz3"
 
 
 SMOOTH_DEG = 45.0       # dihedral below this -> smooth (curved) edge; above -> crease
@@ -221,7 +345,7 @@ def gdl_mesh_chunks(m, uv=None, tex_wh=None):
     frames = None
     if uv is not None and tex_wh is not None and len(F):
         UVc = np.asarray(uv, dtype=np.float64)[F0[keep]]
-        frames = texture_frames(Vw[F], UVc, float(tex_wh[0]), float(tex_wh[1]))
+        frames = frame_parts(Vw[F], UVc, float(tex_wh[0]), float(tex_wh[1]))
     if not len(F):
         return
     # edge status on the welded topology
@@ -266,9 +390,11 @@ def gdl_mesh_chunks(m, uv=None, tex_wh=None):
             if frames is None:
                 pg.append(f"PGON 3, 0, 0, {es[0]}, {es[1]}, {es[2]}")
             else:
-                O, X, Y, Z = (fr[gi] for fr in frames)
-                fr = ", ".join([f(v) for v in O] + [_f5(v) for v in (*X, *Y, *Z)])
-                pg.append(f"PGON{{2}} 3, 0, 0, 6, {fr}, {es[0]}, {es[1]}, {es[2]}")
+                O, Xp, Yp, Z = (fr[gi] for fr in frames)           # frame rebuilt for the current size
+                pg.append("PUT " + ", ".join(_f5(v) for v in (*Xp, *Yp, *Z)))
+                pg.append(f"GOSUB {FRAME_SUB}")
+                pg.append(f"PGON{{2}} 3, 0, 0, 6, {', '.join(f(v) for v in O)}, {FRAME_VARS}, "
+                          f"{es[0]}, {es[1]}, {es[2]}")
         out += pg
         out.append("BODY -1")
         yield out
@@ -319,7 +445,7 @@ def _body(fits: list[Fit], slot: dict, tex_for: dict, mat_var, tex_wh: dict | No
     tex_wh: material index -> texture tile size (W, H) m for textured faithful fits (PGON{2} frames).
     Faithful fits of one material are merged into one welded mesh (textured and untextured separately)."""
     tex_wh = tex_wh or {}
-    out, cur = [], None
+    out, cur, res = [], None, None
     fits = sorted(fits, key=lambda x: x.material)
 
     def textured(ft):
@@ -352,6 +478,11 @@ def _body(fits: list[Fit], slot: dict, tex_for: dict, mat_var, tex_wh: dict | No
                 out += gdl_prism(ft.data)
             elif ft.kind == "box":
                 out += gdl_box(ft.data)
+            elif ft.kind in LATHE_KINDS:
+                if ft.data["segs"] != res:                 # circle segments of this fit (tolerance / facet count)
+                    res = ft.data["segs"]
+                    out.append(f"RESOL {int(res)}")
+                out += gdl_lathe(ft.kind, ft.data)
             else:
                 out.append(_Lazy(lambda m=ft.mesh: gdl_mesh_chunks(m)))
     return out
@@ -467,7 +598,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     ext = bb_hi - bb_lo
     # original extents as literals (guarded: a flat axis uses 1) -> script scale = param / original
     a0, b0, z0 = (float(v) if float(v) > 1e-6 else 1.0 for v in ext)
-    sc3 = ["_kx = A / " + f(a0), "_ky = B / " + f(b0), "_kz = ZZYZX / " + f(z0), "MUL _kx, _ky, _kz"]
+    sc3 = ["MUL _kx, _ky, _kz"]                      # scale factors are set at the top (SCALE_VARS)
     used = sorted({ft.material for ft in allf if 0 <= ft.material < len(asset.materials)})
     if not used:
         used = [0]
@@ -476,7 +607,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
     tex_names = {t.name for t in textures}
 
     s3 = [f"! {_clean(s.title)} - generated by Object Creator ({'3 LOD' if lods else s.mode})", "PEN gs_cont_pen",
-          "RESOL 16"] + EDGE_VARS
+          "RESOL 16"] + EDGE_VARS + [v.format(a0=f(a0), b0=f(b0), z0=f(z0)) for v in SCALE_VARS]
     tex_wh = texture_sizes(fits, tex_for)
     textured_slots = set()
     for n, i in enumerate(used):
@@ -486,7 +617,7 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
             tname = f"oc_tex_{n:02d}"
             textured_slots.add(n)
             w, h = tex_wh[i]                          # tile size: per-triangle PGON{2} frames are scaled to it
-            s3.append(f'DEFINE TEXTURE "{tname}" "{tex.name}", {_f5(w)}, {_f5(h)}, 0, 0')
+            s3.append(f'DEFINE TEXTURE "{tname}" "{tex.name}", {_f5(w)} * _km, {_f5(h)} * _km, 0, 0')   # FRAME_SUB
         s3.append(_mat_define(f"oc_{n:02d}", specs[i], tname) + f"  ! {_clean(specs[i].name)}")
     for n in range(len(used)):                       # 0 = use the material defined in this part
         s3.append(f'IF mat_{n:02d} > 0 THEN _m{n:02d} = mat_{n:02d} ELSE _m{n:02d} = IND(MATERIAL, "oc_{n:02d}")')
@@ -549,6 +680,10 @@ def _xml_pieces(asset: Asset, fits, plan: Plan2D, s: Settings, textures: list[Te
         s3 += ["RETURN", "", f"300:  ! ---- Simple (hybrid {f(lods.tol_simple_mm)} mm)"]
         s3 += _body(lods.simple, slot, tex_slot_for, mv, tex_wh)
         s3 += ["RETURN"]
+    if textured_slots:                                # textured bodies call FRAME_SUB per triangle
+        if lods is None:
+            s3 += ["END"]
+        s3 += [""] + FRAME_SUB_LINES
 
     def pts_s(pts):
         return ", ".join(f"{f(x)}, {f(y)}, 1" for x, y in pts)
